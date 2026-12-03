@@ -29,6 +29,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 API = os.environ.get("NETCUP_API", "https://api.netcup.com/v1").rstrip("/")
+LEGACY_API = os.environ.get("NETCUP_LEGACY_API",
+                            "https://ccp.netcup.net/run/webservice/servers/endpoint.php?JSON")
 # Optional: eigene CA-Datei (z. B. Zertifikat der Firewall mit TLS-Inspektion): set NETCUP_CA_BUNDLE=C:\pfad\ca.pem
 CA_BUNDLE = os.environ.get("NETCUP_CA_BUNDLE")
 STATE = threading.local()  # pro Anfrage: STATE.insecure
@@ -270,12 +272,8 @@ def describe_error(what, status, obj, raw):
     return f"{what} fehlgeschlagen (HTTP {status}): {detail}. {hint}".strip()
 
 
-def request(method, path, key, what, body=None, query=None):
-    url = API + path + ("?" + urllib.parse.urlencode(query) if query else "")
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method, headers={
-        "Authorization": "Bearer " + key, "Accept": "application/json",
-        "Content-Type": "application/json"})
+def transport(req, what):
+    """HTTP-Aufruf mit Timeout/TLS-Einstellungen. Gibt (status, raw) zurück."""
     if getattr(STATE, "insecure", False):
         ctx = ssl._create_unverified_context()  # bewusst vom Benutzer aktiviert
     elif CA_BUNDLE:
@@ -287,9 +285,9 @@ def request(method, path, key, what, body=None, query=None):
                    "Timeout in den Einstellungen erhöhen und erneut versuchen.")
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-            status, raw = resp.status, resp.read()
+            return resp.status, resp.read()
     except urllib.error.HTTPError as e:
-        status, raw = e.code, e.read()
+        return e.code, e.read()
     except urllib.error.URLError as e:
         if isinstance(e.reason, (TimeoutError, socket.timeout)):
             raise NetcupError(timeout_msg)
@@ -303,6 +301,15 @@ def request(method, path, key, what, body=None, query=None):
                           "Internetverbindung/Firewall prüfen.")
     except (TimeoutError, socket.timeout):
         raise NetcupError(timeout_msg)
+
+
+def request(method, path, key, what, body=None, query=None):
+    url = API + path + ("?" + urllib.parse.urlencode(query) if query else "")
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "Authorization": "Bearer " + key, "Accept": "application/json",
+        "Content-Type": "application/json"})
+    status, raw = transport(req, what)
     try:
         obj = json.loads(raw)
     except ValueError:
@@ -417,7 +424,7 @@ def fetch_existing(key, did):
     return rev, out
 
 
-def make_plan(recs, existing, mode):
+def make_plan(recs, existing, mode, ttl_matters=True):
     """Vergleicht Zonendatei-Auswahl (recs) mit den vorhandenen Einträgen.
     mode: add = nur neue | replace = Record-Sätze (Name+Typ) ersetzen | all = Zone komplett neu."""
     ekey = lambda e: rec_key(e["name"], e["type"], e["rdata"])
@@ -433,7 +440,7 @@ def make_plan(recs, existing, mode):
             continue
         matched.update(hits)
         e = existing[hits[0]]
-        if e["ttl"] == r["ttl"]:
+        if not ttl_matters or e["ttl"] == r["ttl"]:
             items.append({"state": "unchanged", "message": "Bereits identisch vorhanden"})
         elif mode == "add":
             items.append({"state": "exists", "message": f"Vorhanden mit TTL {e['ttl']} (bleibt unverändert)"})
@@ -472,6 +479,139 @@ def make_plan(recs, existing, mode):
 # API-Funktionen der Oberfläche
 # --------------------------------------------------------------------------
 
+# --------------------------------------------------------------------------
+# Backends: neue CloudDNS-REST-API und alte CCP-API (Legacy)
+# Gemeinsame Schnittstelle: open(domain), close(), load() -> (existing, info),
+#                           apply(creates[(rec, n)], deletes[existing]), variants(rec)
+# --------------------------------------------------------------------------
+
+class CloudBackend:
+    ttl_matters = True
+
+    def __init__(self, payload):
+        self.key = get_key(payload, "den CloudDNS-API-Key")
+
+    def open(self, domain):
+        self.did = find_domain(self.key, domain)
+
+    def close(self):
+        pass
+
+    def load(self):
+        rev, existing = fetch_existing(self.key, self.did)
+        return existing, f"Revision {rev.get('state', '?')}, Serial {rev.get('serial')}"
+
+    def variants(self, r):
+        return variants(r)
+
+    def apply(self, creates, deletes):
+        changeset(self.key, self.did, [mk(r, n) for r, n in creates],
+                  [{"name": e["name"], "type": e["type"], "rdata": e["rdata"],
+                    "ttl": e["ttl"] or DEFAULT_TTL} for e in deletes])
+
+
+LEGACY_HINTS = {
+    "login": "Kundennummer, API-Key und API-Passwort prüfen (CCP → Stammdaten → API). "
+             "Ist der API-Zugriff auf bestimmte IP-Adressen beschränkt?",
+    "infoDnsRecords": "Domain nicht gefunden? Nur die Zone angeben (z. B. beispiel.de) und prüfen, ob sie zu "
+                      "diesem Account gehört und die netcup-Nameserver nutzt.",
+    "updateDnsRecords": "Die Legacy-API hat den Eintrag abgelehnt – Hostname, Typ und Wert prüfen.",
+}
+
+
+def legacy_call(action, param):
+    req = urllib.request.Request(LEGACY_API, data=json.dumps({"action": action, "param": param}).encode(),
+                                 method="POST", headers={"Content-Type": "application/json"})
+    status, raw = transport(req, f"Legacy-API {action}")
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        raise NetcupError(f"Legacy-API {action}: ungültige Antwort (HTTP {status}): "
+                          f"{raw[:120].decode('utf-8', 'replace')!r}")
+    if not isinstance(obj, dict) or obj.get("status") != "success":
+        obj = obj if isinstance(obj, dict) else {}
+        msg = " – ".join(x for x in (obj.get("shortmessage"), obj.get("longmessage")) if x)
+        # 422 = Eintrag abgelehnt (löst Fallbacks aus), 401 = Zugang/Zone (bricht ab)
+        raise ApiError(f"Legacy-API {action} fehlgeschlagen (HTTP {status}): {msg or 'unbekannter Fehler'} "
+                       f"(Code {obj.get('statuscode', '?')}). {LEGACY_HINTS.get(action, '')}".strip(),
+                       422 if action == "updateDnsRecords" else 401)
+    return obj.get("responsedata") or {}
+
+
+class LegacyBackend:
+    """Alte CCP-API: Kundennummer + API-Key + API-Passwort, Session, keine TTL pro Eintrag."""
+    ttl_matters = False
+
+    def __init__(self, payload):
+        self.c = {"customernumber": str(payload.get("customer", "")).strip(),
+                  "apikey": get_key(payload, "den API-Key"),
+                  "apipassword": str(payload.get("apipassword", "")).strip()}
+        if not self.c["customernumber"]:
+            raise UserError("Bitte die Kundennummer eingeben (Legacy-API).")
+        if not self.c["apipassword"]:
+            raise UserError("Bitte das API-Passwort eingeben (Legacy-API).")
+        self.sid = None
+
+    def open(self, domain):
+        self.domain = domain
+        data = legacy_call("login", self.c)
+        self.sid = data.get("apisessionid")
+        if not self.sid:
+            raise NetcupError("Login ohne Session-ID beantwortet – Zugangsdaten prüfen.")
+
+    def close(self):
+        if self.sid:
+            try:
+                self.call("logout", {})
+            except NetcupError:
+                pass
+
+    def call(self, action, extra):
+        return legacy_call(action, {"customernumber": self.c["customernumber"], "apikey": self.c["apikey"],
+                                    "apisessionid": self.sid, **extra})
+
+    def load(self):
+        recs = self.call("infoDnsRecords", {"domainname": self.domain}).get("dnsrecords") or []
+        out = []
+        for e in recs:
+            t, host = str(e.get("type", "")).upper(), str(e.get("hostname", ""))
+            prio, dest = str(e.get("priority") or "0"), str(e.get("destination", ""))
+            out.append({"name": host, "type": t, "ttl": None,
+                        "rdata": f"{prio} {dest}" if t in ("MX", "SRV") else dest,
+                        "immutable": t in ("NS", "SOA") and host == "@",
+                        "id": e.get("id"), "prio": prio, "dest": dest})
+        return out, "Legacy-API, TTL wird pro Zone gesetzt und nicht verglichen"
+
+    def variants(self, r):
+        rd, t = r["rdata"], r["type"]
+        if t == "TXT":  # Legacy erwartet i. d. R. rohen Text; quotiert als Fallback
+            raw = norm_txt(rd) if rd.startswith('"') else rd
+            return list(dict.fromkeys([raw, txt_rdata(raw)]))
+        if t in ("CNAME", "NS", "MX", "SRV") and rd.endswith("."):
+            return [rd, rd.rstrip(".")]
+        return [rd]
+
+    def apply(self, creates, deletes):
+        records = [{"id": e["id"], "hostname": e["name"], "type": e["type"], "priority": e["prio"],
+                    "destination": e["dest"], "deleterecord": True, "state": "yes"} for e in deletes]
+        for r, n in creates:
+            v = self.variants(r)
+            rd = v[min(n, len(v) - 1)]
+            prio, dest = rd.split(" ", 1) if r["type"] in ("MX", "SRV") and " " in rd else ("0", rd)
+            records.append({"id": "", "hostname": r["hostname"], "type": r["type"], "priority": prio,
+                            "destination": dest, "deleterecord": False, "state": "yes"})
+        self.call("updateDnsRecords", {"domainname": self.domain, "dnsrecordset": {"dnsrecords": records}})
+
+
+def get_backend(payload):
+    api = payload.get("api") or "cloud"
+    if api == "cloud":
+        return CloudBackend(payload)
+    if api == "legacy":
+        return LegacyBackend(payload)
+    raise UserError(f"Unbekannte API '{api}'.")
+
+
 def clean_domain(payload):
     d = str(payload.get("domain", "")).strip().lower().rstrip(".")
     if not d:
@@ -481,10 +621,10 @@ def clean_domain(payload):
     return d
 
 
-def get_key(payload):
+def get_key(payload, label="den API-Key"):
     key = str(payload.get("apikey", "")).strip()
     if not key:
-        raise UserError("Bitte den CloudDNS-API-Key eingeben.")
+        raise UserError(f"Bitte {label} eingeben.")
     return key
 
 
@@ -542,29 +682,43 @@ def api_parse(payload):
     return {"records": records, "warnings": warnings}
 
 
+def opened(payload):
+    """Backend gemäß Auswahl (cloud/legacy) erzeugen und für die Domain öffnen."""
+    domain = clean_domain(payload)
+    be = get_backend(payload)
+    be.open(domain)
+    return be
+
+
 def api_load(payload):
-    domain, key = clean_domain(payload), get_key(payload)
-    did = find_domain(key, domain)
-    rev, existing = fetch_existing(key, did)
-    return {"existing": existing,
-            "info": f"{len(existing)} vorhandene Einträge geladen (Revision {rev.get('state', '?')}, "
-                    f"Serial {rev.get('serial')})."}
+    be = opened(payload)
+    try:
+        existing, info = be.load()
+    finally:
+        be.close()
+    return {"existing": existing, "info": f"{len(existing)} vorhandene Einträge geladen ({info})."}
 
 
 def api_plan(payload):
-    plan = make_plan(get_records(payload, allow_empty=True), get_existing(payload), get_mode(payload))
+    ttl_matters = (payload.get("api") or "cloud") != "legacy"
+    plan = make_plan(get_records(payload, allow_empty=True), get_existing(payload), get_mode(payload), ttl_matters)
     return {k: plan[k] for k in ("items", "others", "counts")}
 
 
 def api_push(payload):
-    domain, key, recs = clean_domain(payload), get_key(payload), get_records(payload)
-    mode = get_mode(payload)
-    did = find_domain(key, domain)
-    _, existing = fetch_existing(key, did)  # immer frisch laden
-    plan = make_plan(recs, existing, mode)
+    recs, mode = get_records(payload), get_mode(payload)
+    be = opened(payload)
+    try:
+        return push(be, recs, mode)
+    finally:
+        be.close()
+
+
+def push(be, recs, mode):
+    existing, _ = be.load()  # immer frisch laden
+    plan = make_plan(recs, existing, mode, be.ttl_matters)
     cidx = plan["creates"]
-    dels = [{"name": existing[j]["name"], "type": existing[j]["type"], "rdata": existing[j]["rdata"],
-             "ttl": existing[j]["ttl"] or DEFAULT_TTL} for j in plan["deletes"]]
+    dels = [existing[j] for j in plan["deletes"]]
     results = [None if it["state"] in ("create", "update") else
                {"status": "skipped", "message": it["message"]} for it in plan["items"]]
     done = {i: ("Aktualisiert" if plan["items"][i]["state"] == "update" else "Angelegt") for i in cidx}
@@ -572,13 +726,13 @@ def api_push(payload):
         return {"results": results, "info": "Nichts zu tun – die Zone entspricht bereits der Auswahl."}
 
     if dels:
-        # Löschen + Anlegen nur atomar: schlägt etwas fehl, bleibt die Zone unverändert.
+        # Löschen + Anlegen nur in einem Schritt: schlägt etwas fehl, bleibt die Zone unverändert.
         err = None
         for n in (0, 1):  # 2. Versuch mit alternativer rdata-Schreibweise (TXT/Hostnamen)
-            if n == 1 and not any(len(variants(recs[i])) > 1 for i in cidx):
+            if n == 1 and not any(len(be.variants(recs[i])) > 1 for i in cidx):
                 break
             try:
-                changeset(key, did, [mk(recs[i], n) for i in cidx], dels)
+                be.apply([(recs[i], n) for i in cidx], dels)
                 err = None
                 break
             except ApiError as e:
@@ -586,7 +740,7 @@ def api_push(payload):
                     raise
                 err = err or e
         if err:
-            msg = f"{err} Es wurde nichts geändert (atomarer Changeset)."
+            msg = f"{err} Es wurde nichts geändert (atomarer Schritt)."
             if not cidx:
                 raise NetcupError(msg)
             for i in cidx:
@@ -597,7 +751,7 @@ def api_push(payload):
         return {"results": results, "info": f"{len(dels)} Einträge gelöscht/ersetzt."}
 
     try:  # nur Anlegen: erst alles zusammen, bei Fehler einzeln, um den Übeltäter zu finden
-        changeset(key, did, [mk(recs[i]) for i in cidx], [])
+        be.apply([(recs[i], 0) for i in cidx], [])
         for i in cidx:
             results[i] = {"status": "ok", "message": done[i]}
     except ApiError as e:
@@ -605,9 +759,9 @@ def api_push(payload):
             raise
         for i in cidx:
             first_err = None
-            for n in range(len(variants(recs[i]))):
+            for n in range(len(be.variants(recs[i]))):
                 try:
-                    changeset(key, did, [mk(recs[i], n)], [])
+                    be.apply([(recs[i], n)], [])
                     results[i] = {"status": "ok", "message": done[i]}
                     break
                 except ApiError as e2:
@@ -620,14 +774,15 @@ def api_push(payload):
 
 
 def api_verify(payload):
-    domain, key, recs = clean_domain(payload), get_key(payload), get_records(payload)
-    did = find_domain(key, domain)
-    rev, existing = current_records(key, did)
-    keys = {rec_key(e.get("name"), e.get("type"), e.get("rdata")) for e in existing}
+    recs = get_records(payload)
+    be = opened(payload)
+    try:
+        existing, info = be.load()
+    finally:
+        be.close()
+    keys = {rec_key(e["name"], e["type"], e["rdata"]) for e in existing}
     results = [{"found": rec_key(r["hostname"], r["type"], r["rdata"]) in keys} for r in recs]
-    return {"results": results,
-            "info": f"Geprüft in Revision {rev.get('state', '?')} (Serial {rev.get('serial')}), "
-                    f"{len(existing)} Records in der Zone."}
+    return {"results": results, "info": f"Geprüft gegen {len(existing)} Einträge der Zone ({info})."}
 
 
 ROUTES = {"/api/parse": api_parse, "/api/load": api_load, "/api/plan": api_plan,
@@ -709,10 +864,10 @@ HTML = r"""<!DOCTYPE html>
   section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:14px; }
   .grid { display:grid; gap:10px; grid-template-columns:1fr; }
   label { display:block; font-size:.85rem; color:var(--muted); margin-bottom:3px; }
-  input, textarea { width:100%; background:#0b1326; color:var(--text); border:1px solid var(--line);
+  input, textarea, select { width:100%; background:#0b1326; color:var(--text); border:1px solid var(--line);
           border-radius:6px; padding:9px 10px; font:inherit; }
   textarea { min-height:200px; font-family:ui-monospace,Consolas,monospace; font-size:.85rem; resize:vertical; }
-  input:focus, textarea:focus { outline:2px solid var(--accent); border-color:transparent; }
+  input:focus, textarea:focus, select:focus { outline:2px solid var(--accent); border-color:transparent; }
   input[type=checkbox], input[type=radio] { width:auto; }
   .row { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; align-items:center; }
   button { background:var(--accent2); color:#fff; border:0; border-radius:6px; padding:10px 16px;
@@ -757,10 +912,19 @@ HTML = r"""<!DOCTYPE html>
   <section>
     <h2>1. Domain &amp; Zugangsdaten</h2>
     <div class="grid two">
+      <div style="grid-column:1/-1"><label for="api">netcup-API</label>
+        <select id="api">
+          <option value="cloud">CloudDNS-REST-API (neu, empfohlen)</option>
+          <option value="legacy">Legacy-API (CCP: Kundennummer + API-Key + API-Passwort)</option>
+        </select></div>
       <div><label for="domain">Domain (Zone)</label>
         <input id="domain" placeholder="beispiel.de" autocomplete="off" spellcheck="false"></div>
-      <div><label for="apikey">CloudDNS-API-Key</label>
+      <div><label for="apikey" id="apikeyLabel">CloudDNS-API-Key</label>
         <input id="apikey" type="password" autocomplete="off"></div>
+      <div id="legacyCustomer" style="display:none"><label for="customer">Kundennummer</label>
+        <input id="customer" inputmode="numeric" autocomplete="off"></div>
+      <div id="legacyPassword" style="display:none"><label for="apipassword">API-Passwort</label>
+        <input id="apipassword" type="password" autocomplete="off"></div>
       <div><label for="timeout">Timeout je API-Aufruf (Sekunden, Standard 120 = 2 Min.)</label>
         <input id="timeout" type="number" min="5" max="600" value="120" inputmode="numeric"></div>
       <div><label for="defttl">Standard-TTL (Sekunden, Standard 86400 = 24 Std.; gilt, wenn die Zonendatei keine angibt)</label>
@@ -770,8 +934,7 @@ HTML = r"""<!DOCTYPE html>
       <input type="checkbox" id="insecure" style="margin-top:4px">
       <span>Zertifikatsfehler ignorieren <span class="small">(unsicher – nur nutzen, wenn dein Netz TLS
         inspiziert; der API-Key geht dann ungeprüft über die Leitung)</span></span></label>
-    <p class="small hint">Verwendet die neue netcup CloudDNS-API (api.netcup.com/v1). Den Key gibt es im CCP unter
-      Stammdaten → API → „API Keys“ (nicht „Legacy API Keys“). Er wird nur für die Aufrufe verwendet und nicht gespeichert.</p>
+    <p class="small hint" id="apiHint"></p>
   </section>
 
   <section>
@@ -867,8 +1030,9 @@ async function api(path, payload) {
 }
 
 function creds() {
-  return {domain: $('domain').value, apikey: $('apikey').value, insecure: $('insecure').checked,
-          timeout: $('timeout').value};
+  return {api: $('api').value, domain: $('domain').value, apikey: $('apikey').value,
+          customer: $('customer').value, apipassword: $('apipassword').value,
+          insecure: $('insecure').checked, timeout: $('timeout').value};
 }
 function mode() { return document.querySelector('input[name=mode]:checked').value; }
 function selected() { return records.filter(r => r.supported && r.selected); }
@@ -878,6 +1042,29 @@ function selected() { return records.filter(r => r.supported && r.selected); }
   try { const v = localStorage.getItem('nzi2_' + id); if (v) $(id).value = v; } catch (e) {}
   $(id).addEventListener('change', () => { try { localStorage.setItem('nzi2_' + id, $(id).value); } catch (e) {} });
 });
+
+const API_HINT = {
+  cloud: 'Verwendet die neue netcup CloudDNS-API (api.netcup.com/v1). Den Key gibt es im CCP unter Stammdaten → API → ' +
+         '„API Keys“ (nicht „Legacy API Keys“). Er wird nur für die Aufrufe verwendet und nicht gespeichert.',
+  legacy: 'Verwendet die alte CCP-API mit Kundennummer, API-Key und API-Passwort (CCP → Stammdaten → API → „Legacy API Keys“). ' +
+          'Die Legacy-API kennt nur eine TTL pro Zone: TTL-Werte der Einträge werden weder übertragen noch verglichen. ' +
+          'Achtung: Für Domains, die bei netcup bereits auf CloudDNS laufen, kann die Legacy-API „Erfolg“ melden, ohne dass ' +
+          'die Änderung in der ausgelieferten Zone ankommt – dann die neue API verwenden. Zugangsdaten werden nicht gespeichert.'
+};
+function applyApi() {
+  const legacy = $('api').value === 'legacy';
+  $('legacyCustomer').style.display = legacy ? '' : 'none';
+  $('legacyPassword').style.display = legacy ? '' : 'none';
+  $('apikeyLabel').textContent = legacy ? 'API-Key (Legacy)' : 'CloudDNS-API-Key';
+  $('apiHint').textContent = API_HINT[$('api').value];
+}
+try { const v = localStorage.getItem('nzi2_api'); if (v) $('api').value = v; } catch (e) {}
+$('api').addEventListener('change', () => {
+  try { localStorage.setItem('nzi2_api', $('api').value); } catch (e) {}
+  applyApi();
+  resetCompare(); render();   // vorhandene Einträge stammen von der anderen API -> neu laden
+});
+applyApi();
 
 function updateButtons() {
   const n = selected().length, total = records.filter(r => r.supported).length;
@@ -952,7 +1139,7 @@ async function replan() {
   if (!existing) { render(); return; }
   const sel = selected();
   try {
-    const d = await api('/api/plan', {records: sel, existing: existing, mode: mode()});
+    const d = await api('/api/plan', {records: sel, existing: existing, mode: mode(), api: $('api').value});
     records.forEach(r => { r.planText = ''; r.planCls = ''; });
     sel.forEach((r, i) => { r.planText = MARK[d.items[i].state] + d.items[i].message; r.planCls = 'st-' + d.items[i].state; });
     others = d.others; counts = d.counts;
