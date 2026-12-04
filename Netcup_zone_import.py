@@ -49,6 +49,10 @@ class UserError(Exception):
     """Fehler mit verständlicher Meldung für die Oberfläche."""
 
 
+class Locked(ValueError):
+    """Eintrag ist nicht übertragbar und nicht bearbeitbar (SOA, Apex-NS, Typ nicht unterstützt)."""
+
+
 # --------------------------------------------------------------------------
 # Zonendatei-Parser
 # --------------------------------------------------------------------------
@@ -187,10 +191,10 @@ def parse_zone(text, domain, default_ttl=DEFAULT_TTL):
         texts = [t for t, _ in toks[idx + 1:]]
 
         rec = {"hostname": "", "type": rtype, "rdata": "", "ttl": ttl,
-               "supported": True, "note": ""}
+               "supported": True, "note": "", "locked": False}
         host = hostname_of(owner)
         if host is None:
-            rec.update(hostname=owner, supported=False, rdata=" ".join(texts),
+            rec.update(hostname=owner, supported=False, rdata=" ".join(texts), locked=True,
                        note=f"Gehört nicht zur Zone {domain}")
             records.append(rec)
             continue
@@ -198,11 +202,11 @@ def parse_zone(text, domain, default_ttl=DEFAULT_TTL):
 
         try:
             if rtype == "SOA":
-                raise ValueError("SOA wird von netcup verwaltet")
+                raise Locked("SOA wird von netcup verwaltet")
             if rtype not in SUPPORTED:
-                raise ValueError(f"Typ {rtype} wird von der netcup-API nicht unterstützt")
+                raise Locked(f"Typ {rtype} wird von der netcup-API nicht unterstützt")
             if rtype == "NS" and host == "@":
-                raise ValueError("NS-Einträge der Hauptdomain verwaltet netcup selbst")
+                raise Locked("NS-Einträge der Hauptdomain verwaltet netcup selbst")
             if ttl < 1:
                 raise ValueError("TTL muss mindestens 1 Sekunde betragen")
             if rtype == "A":
@@ -230,7 +234,7 @@ def parse_zone(text, domain, default_ttl=DEFAULT_TTL):
         except ValueError as e:
             msg = str(e)
             known = ("netcup" in msg or "TTL" in msg or "Eintrag" in msg)
-            rec.update(supported=False, rdata=rec["rdata"] or " ".join(texts),
+            rec.update(supported=False, rdata=rec["rdata"] or " ".join(texts), locked=isinstance(e, Locked),
                        note=msg if known else f"Ungültige Daten für {rtype}: {msg}")
         records.append(rec)
 
@@ -428,10 +432,14 @@ def make_plan(recs, existing, mode, ttl_matters=True):
     """Vergleicht Zonendatei-Auswahl (recs) mit den vorhandenen Einträgen.
     mode: add = nur neue | replace = Record-Sätze (Name+Typ) ersetzen | all = Zone komplett neu."""
     ekey = lambda e: rec_key(e["name"], e["type"], e["rdata"])
-    groups = {(r["hostname"].lower(), r["type"]) for r in recs}
+    bad = {i: check_record(r) for i, r in enumerate(recs)}
+    groups = {(r["hostname"].lower(), r["type"]) for i, r in enumerate(recs) if not bad[i]}
     items, creates, deletes, matched = [], [], [], set()
     del_reason = {}
     for i, r in enumerate(recs):
+        if bad[i]:
+            items.append({"state": "invalid", "message": bad[i]})
+            continue
         k = rec_key(r["hostname"], r["type"], r["rdata"])
         hits = [j for j, e in enumerate(existing) if ekey(e) == k]
         if not hits:
@@ -471,6 +479,7 @@ def make_plan(recs, existing, mode, ttl_matters=True):
     states = [it["state"] for it in items]
     counts = {"new": states.count("create"), "update": states.count("update"),
               "unchanged": states.count("unchanged"), "exists": states.count("exists"),
+              "invalid": states.count("invalid"),
               "delete_total": len(deletes), "delete_other": len(del_reason)}
     return {"items": items, "others": others, "counts": counts, "creates": creates, "deletes": deletes}
 
@@ -612,6 +621,384 @@ def get_backend(payload):
     raise UserError(f"Unbekannte API '{api}'.")
 
 
+# --------------------------------------------------------------------------
+# Bearbeitbare Einträge: Normalisieren + Prüfen
+# --------------------------------------------------------------------------
+
+HOST_RE = re.compile(r"^(?:\*|[a-z0-9_-]{1,63})(?:\.[a-z0-9_-]{1,63})*$")
+TARGET_RE = re.compile(r"^[a-z0-9_*-]{1,63}(?:\.[a-z0-9_*-]{1,63})*\.?$")
+
+
+def fqdn(target, domain):
+    t = str(target).strip().lower()
+    if t == "@":
+        return domain + "." if domain else t
+    if not t or t.endswith("."):
+        return t
+    if "." in t:
+        return t + "."
+    return f"{t}.{domain}." if domain else t
+
+
+def normalize_record(r, domain=""):
+    """Vereinheitlicht einen (ggf. von Hand bearbeiteten) Eintrag. Wirft nie."""
+    rtype = str(r.get("type", "")).strip().upper()
+    host = str(r.get("hostname", "")).strip().lower()
+    if host != "@":
+        host = host.rstrip(".")
+        if domain and host == domain:
+            host = "@"
+        elif domain and host.endswith("." + domain):
+            host = host[: -len(domain) - 1]
+    host = host or "@"
+    try:
+        ttl = int(str(r.get("ttl", "")).strip())
+    except ValueError:
+        ttl = None
+    rd = " ".join(str(r.get("rdata", "")).split()) if rtype != "TXT" else str(r.get("rdata", "")).strip()
+    if rtype == "TXT":
+        if rd and not rd.startswith('"'):
+            rd = txt_rdata(rd)
+    elif rtype in ("CNAME", "NS") and rd:
+        rd = fqdn(rd, domain)
+    elif rtype == "MX":
+        p = rd.split(" ", 1)
+        if len(p) == 2:
+            rd = f"{p[0]} {fqdn(p[1], domain)}"
+    elif rtype == "SRV":
+        p = rd.split(" ", 3)
+        if len(p) == 4:
+            rd = f"{p[0]} {p[1]} {p[2]} {fqdn(p[3], domain)}"
+    return {"hostname": host, "type": rtype, "ttl": ttl, "rdata": rd}
+
+
+def check_record(n):
+    """Gibt eine Fehlermeldung zurück oder '' wenn der (normalisierte) Eintrag gültig ist."""
+    h, t, rd = n["hostname"], n["type"], n["rdata"]
+    if h != "@" and not HOST_RE.match(h):
+        return f"Ungültiger Hostname '{h}' (nur relativ zur Zone, ohne Domain; erlaubt: a-z 0-9 _ - . und * am Anfang)"
+    if t not in SUPPORTED:
+        return f"Typ '{t}' wird nicht unterstützt"
+    if n["ttl"] is None or not (1 <= n["ttl"] <= 2147483647):
+        return "TTL muss eine ganze Zahl von mindestens 1 Sekunde sein"
+    if not rd:
+        return "Wert fehlt"
+    try:
+        if t == "A":
+            ipaddress.IPv4Address(rd)
+        elif t == "AAAA":
+            ipaddress.IPv6Address(rd)
+        elif t == "CNAME":
+            if h == "@":
+                return "CNAME auf der Hauptdomain (@) ist nicht erlaubt"
+            if not TARGET_RE.match(rd):
+                return f"Ungültiges CNAME-Ziel '{rd}'"
+        elif t == "NS":
+            if not TARGET_RE.match(rd):
+                return f"Ungültiger Nameserver '{rd}'"
+        elif t == "MX":
+            p = rd.split(" ")
+            if len(p) != 2 or not p[0].isdigit() or int(p[0]) > 65535 or not TARGET_RE.match(p[1]):
+                return "MX-Wert muss lauten: <Priorität 0-65535> <Mailserver>, z. B. 10 mail.beispiel.de."
+        elif t == "SRV":
+            p = rd.split(" ")
+            if len(p) != 4 or not all(x.isdigit() for x in p[:3]) or not TARGET_RE.match(p[3]):
+                return "SRV-Wert muss lauten: <Priorität> <Gewicht> <Port> <Ziel>"
+        elif t == "CAA":
+            if not re.fullmatch(r'\d+ [a-z0-9]+ ".*"', rd):
+                return 'CAA-Wert muss lauten: <Flag> <Tag> "<Wert>", z. B. 0 issue "letsencrypt.org"'
+        elif t == "TXT":
+            if not re.fullmatch(r'(?:"(?:[^"\\]|\\.)*"\s*)+', rd):
+                return "TXT-Wert ist ungültig (Anführungszeichen prüfen)"
+    except ValueError:
+        return f"Ungültiger Wert für {t}: '{rd}'"
+    return ""
+
+
+# --------------------------------------------------------------------------
+# Smart-Features: SPF · DKIM · DMARC · BIMI
+# --------------------------------------------------------------------------
+
+def issue(level, text):
+    return {"level": level, "text": text}
+
+
+def txt_text(r):
+    rd = str(r["rdata"]).strip()
+    return norm_txt(rd) if rd.startswith('"') else rd
+
+
+def parse_tags(text):
+    """'v=X; p=y; ...' -> (dict mit Kleinbuchstaben-Keys, Reihenfolge-Liste)."""
+    tags, order = {}, []
+    for part in text.split(";"):
+        k, sep, v = part.strip().partition("=")
+        if sep and k.strip():
+            k = k.strip().lower()
+            if k not in tags:
+                order.append(k)
+            tags[k] = v.strip()
+    return tags, order
+
+
+SPF_LOOKUP = {"a", "mx", "ptr", "include", "exists", "redirect"}
+
+
+def spf_mech_error(m):
+    mm = re.fullmatch(r"([+\-~?]?)(a|mx|ptr|include|exists|ip4|ip6|redirect|exp)([:=/].*)?", m, re.I)
+    if not mm:
+        return f"'{m}' ist kein gültiger SPF-Mechanismus"
+    name, rest = mm.group(2).lower(), mm.group(3) or ""
+    if name in ("ip4", "ip6"):
+        net = ipaddress.IPv4Network if name == "ip4" else ipaddress.IPv6Network
+        try:
+            if not rest.startswith(":"):
+                raise ValueError
+            net(rest[1:], strict=False)
+        except ValueError:
+            return f"'{m}': ungültige IP-Adresse/Netz (Beispiel: {name}:192.0.2.0/24)"
+    if name in ("include", "exists") and not rest.startswith(":"):
+        return f"'{m}': Domain fehlt (Beispiel: include:_spf.beispiel.de)"
+    if name in ("redirect", "exp") and not rest.startswith("="):
+        return f"'{m}': Domain fehlt (Beispiel: redirect=_spf.beispiel.de)"
+    return ""
+
+
+def spf_parse(text):
+    toks = text.split()
+    mechs, all_q = [], ""
+    for m in toks[1:]:
+        if re.fullmatch(r"[+\-~?]?all", m, re.I):
+            all_q = (m if m[0] in "+-~?" else "+" + m).lower()
+        else:
+            mechs.append(m)
+    lookups = 0
+    for m in mechs:
+        mm = re.match(r"[+\-~?]?([a-z0-9]+)", m, re.I)
+        if mm and mm.group(1).lower() in SPF_LOOKUP:
+            lookups += 1
+    return {"mechanisms": mechs, "all": all_q, "lookups": lookups}
+
+
+def spf_issues(info, count):
+    out = []
+    if count > 1:
+        out.append(issue("error", "Mehr als ein SPF-Record in der Zonendatei – erlaubt ist nur einer (sonst permerror)."))
+    a = info["all"]
+    has_redirect = any(m.lower().startswith("redirect=") for m in info["mechanisms"])
+    if not a and not has_redirect:
+        out.append(issue("warn", "Kein „all“-Abschluss: nicht aufgeführte Absender werden neutral bewertet."))
+    elif a == "+all":
+        out.append(issue("error", "+all erlaubt jedem Absender, in Ihrem Namen zu senden – SPF ist damit wirkungslos."))
+    elif a == "?all":
+        out.append(issue("warn", "?all (neutral) schützt nicht. Empfohlen: ~all oder -all."))
+    elif a == "~all":
+        out.append(issue("info", "~all (Softfail). Mit -all (Reject) werden fremde Absender strikt abgelehnt – "
+                                 "erst umstellen, wenn alle legitimen Absender erfasst sind."))
+    elif a == "-all":
+        out.append(issue("ok", "-all (Fail/Reject): strikte Richtlinie."))
+    n = info["lookups"]
+    if n > 10:
+        out.append(issue("error", f"{n} DNS-Lookups (a, mx, include, ptr, exists, redirect) – erlaubt sind maximal 10, sonst permerror."))
+    elif n >= 8:
+        out.append(issue("warn", f"{n} von 10 erlaubten DNS-Lookups; verschachtelte Includes werden hier nicht aufgelöst."))
+    if any(re.match(r"[+\-~?]?ptr", m, re.I) for m in info["mechanisms"]):
+        out.append(issue("warn", "ptr ist veraltet und sollte nicht verwendet werden."))
+    for m in info["mechanisms"]:
+        e = spf_mech_error(m)
+        if e:
+            out.append(issue("error", e))
+    return out
+
+
+def spf_build(form):
+    mechs = str(form.get("mechanisms", "")).split()
+    all_q = str(form.get("all", "")).strip().lower()
+    issues = []
+    if all_q not in ("-all", "~all", "?all", ""):
+        raise UserError("Ungültiger all-Wert (erlaubt: -all, ~all, ?all oder leer).")
+    mechs = [m for m in mechs if not re.fullmatch(r"[+\-~?]?all", m, re.I)]
+    text = " ".join(["v=spf1"] + mechs + ([all_q] if all_q else []))
+    info = spf_parse(text)
+    issues += spf_issues(info, 1)
+    return {"hostname": "@", "text": text, "issues": issues,
+            "ok": not any(i["level"] == "error" for i in issues)}
+
+
+DMARC_POLICIES = ("none", "quarantine", "reject")
+DMARC_KNOWN = ["v", "p", "sp", "np", "t", "pct", "rua", "ruf", "adkim", "aspf", "fo"]
+DMARC_DROPPED = ("rf", "ri")  # mit RFC 9989 (DMARCbis) entfallen
+
+
+def dmarc_issues(tags, count):
+    out = []
+    if count > 1:
+        out.append(issue("error", "Mehr als ein DMARC-Record in der Zonendatei – erlaubt ist nur einer."))
+    p = tags.get("p", "").lower()
+    if p not in DMARC_POLICIES:
+        out.append(issue("error", "Pflicht-Tag p= fehlt oder ist ungültig (none, quarantine oder reject)."))
+    elif p == "none":
+        out.append(issue("info", "p=none: nur Beobachtung, kein Schutz. Erst Berichte (rua) auswerten, dann auf quarantine, später reject stellen."))
+    elif p == "quarantine":
+        out.append(issue("ok", "p=quarantine: fehlschlagende Mails landen im Spam."))
+    else:
+        out.append(issue("ok", "p=reject: fehlschlagende Mails werden abgelehnt."))
+    for k in ("sp", "np"):
+        if tags.get(k) and tags[k].lower() not in DMARC_POLICIES:
+            out.append(issue("error", f"{k}= hat einen ungültigen Wert (none, quarantine, reject)."))
+    if p in ("quarantine", "reject") and tags.get("sp", "").lower() == "none":
+        out.append(issue("warn", "sp=none: Subdomains bleiben trotz Policy ungeschützt."))
+    if "pct" in tags:
+        out.append(issue("info", "pct wurde mit RFC 9989 (DMARCbis) entfernt, wird von vielen Empfängern aber weiter ausgewertet. "
+                                 "Für BIMI muss pct fehlen oder 100 sein."))
+        if not re.fullmatch(r"\d{1,3}", tags["pct"]) or int(tags["pct"]) > 100:
+            out.append(issue("error", "pct muss eine Zahl von 0 bis 100 sein."))
+    if any(k in tags for k in DMARC_DROPPED):
+        out.append(issue("info", "rf und ri sind mit RFC 9989 entfallen und werden beim Umbau entfernt."))
+    if not tags.get("rua"):
+        out.append(issue("warn", "Keine Aggregate-Berichte (rua) – ohne sie sehen Sie nicht, wer in Ihrem Namen sendet."))
+    elif p in ("quarantine", "reject") and not tags.get("np"):
+        out.append(issue("info", "np=reject (neu in RFC 9989) schützt zusätzlich vor Mails von nicht existierenden Subdomains."))
+    for k, vals, hint in (("adkim", "rs", "r oder s"), ("aspf", "rs", "r oder s")):
+        if tags.get(k) and tags[k].lower() not in vals:
+            out.append(issue("error", f"{k}= muss {hint} sein."))
+    if tags.get("t") and tags["t"].lower() not in ("y", "n"):
+        out.append(issue("error", "t= muss y oder n sein."))
+    return out
+
+
+def fix_report_uris(value, domain, label):
+    """rua/ruf: 'a@b.de, c@d.de' -> 'mailto:a@b.de,mailto:c@d.de' + Hinweise."""
+    uris, issues = [], []
+    for part in re.split(r"[,\s]+", value.strip()):
+        if not part:
+            continue
+        u = part if part.lower().startswith("mailto:") else "mailto:" + part
+        addr = u[7:].split("!")[0]
+        if not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+", addr):
+            issues.append(issue("error", f"{label}: '{part}' ist keine gültige E-Mail-Adresse."))
+            continue
+        d = addr.rsplit("@", 1)[1].lower()
+        if domain and d != domain and not d.endswith("." + domain):
+            issues.append(issue("warn", f"{label}: {d} liegt in einer anderen Domain – dort muss ein Eintrag "
+                                        f"{domain}._report._dmarc.{d} (TXT „v=DMARC1“) die Berichte erlauben."))
+        uris.append("mailto:" + addr + ("!" + u[7:].split("!", 1)[1] if "!" in u[7:] else ""))
+    return ",".join(uris), issues
+
+
+def dmarc_build(form, domain):
+    tags = {k: str(form.get(k, "")).strip() for k in DMARC_KNOWN if k != "v"}
+    extra = form.get("extra") or {}
+    issues = []
+    for k in ("rua", "ruf"):
+        if tags[k]:
+            tags[k], iss = fix_report_uris(tags[k], domain, k)
+            issues += iss
+    tags = {k: v for k, v in tags.items() if v}
+    if tags.get("p", "").lower() not in DMARC_POLICIES:
+        raise UserError("Bitte eine Policy (p) wählen: none, quarantine oder reject.")
+    for k in ("p", "sp", "np", "adkim", "aspf", "t"):
+        if k in tags:
+            tags[k] = tags[k].lower()
+    parts = ["v=DMARC1"] + [f"{k}={tags[k]}" for k in DMARC_KNOWN if k in tags and k != "v"]
+    for k, v in extra.items():  # unbekannte Tags unverändert behalten
+        k = str(k).lower()
+        if k not in DMARC_KNOWN and k not in DMARC_DROPPED and re.fullmatch(r"[a-z0-9_]+", k):
+            parts.append(f"{k}={v}")
+    text = "; ".join(parts)
+    issues += dmarc_issues(parse_tags(text)[0], 1)
+    return {"hostname": "_dmarc", "text": text, "issues": issues,
+            "ok": not any(i["level"] == "error" for i in issues)}
+
+
+def bimi_build(form):
+    sel = str(form.get("selector", "default")).strip().lower() or "default"
+    l, a = str(form.get("l", "")).strip(), str(form.get("a", "")).strip()
+    issues = []
+    if not re.fullmatch(r"[a-z0-9_-]{1,63}", sel):
+        raise UserError("Ungültiger BIMI-Selector (erlaubt: a-z 0-9 _ -; Standard: default).")
+    if not l:
+        issues.append(issue("error", "Die Logo-URL (l=) fehlt."))
+    elif not l.lower().startswith("https://"):
+        issues.append(issue("error", "Die Logo-URL muss mit https:// beginnen."))
+    elif not l.lower().split("?")[0].endswith(".svg"):
+        issues.append(issue("warn", "Die Logo-URL sollte auf eine .svg-Datei im Format SVG Tiny PS zeigen."))
+    if a:
+        if not a.lower().startswith("https://"):
+            issues.append(issue("error", "Die Zertifikats-URL (a=) muss mit https:// beginnen."))
+        elif not a.lower().split("?")[0].endswith(".pem"):
+            issues.append(issue("warn", "Die Zertifikats-URL (a=) sollte auf eine .pem-Datei (VMC/CMC) zeigen."))
+    else:
+        issues.append(issue("info", "Ohne a= (VMC/CMC) zeigen nur Anbieter ohne Zertifikatspflicht das Logo; Gmail verlangt ein Zertifikat."))
+    text = "v=BIMI1; " + "; ".join(x for x in (f"l={l}" if l else "", f"a={a}" if a else "") if x)
+    return {"hostname": f"{sel}._bimi", "text": text, "issues": issues,
+            "ok": not any(i["level"] == "error" for i in issues)}
+
+
+def smart_analyze(records, domain):
+    """Erkennt SPF/DKIM/DMARC/BIMI in der aktuellen Auswahl (supported + selected)."""
+    act = [(i, r) for i, r in enumerate(records) if r.get("supported") and r.get("selected")]
+    txt = [(i, r["hostname"], txt_text(r)) for i, r in act if r["type"] == "TXT"]
+
+    spf_l = [(i, t) for i, h, t in txt if h == "@" and re.match(r"v=spf1(\s|$)", t, re.I)]
+    dm_l = [(i, t) for i, h, t in txt if h == "_dmarc" and re.match(r"v=dmarc1\b", t, re.I)]
+    bi_l = [(i, h, t) for i, h, t in txt if h.endswith("._bimi") and re.match(r"v=bimi1\b", t, re.I)]
+    dk_sel = sorted({r["hostname"][: -len("._domainkey")] for i, r in act
+                     if r["hostname"].endswith("._domainkey") and (
+                         r["type"] == "CNAME" or (r["type"] == "TXT" and re.search(r"v=dkim1|p=", txt_text(r), re.I)))})
+    dk_revoked = [r["hostname"] for i, r in act if r["type"] == "TXT" and r["hostname"].endswith("._domainkey")
+                  and re.search(r"(^|;)\s*p=\s*(;|$)", txt_text(r), re.I)]
+
+    out = {}
+    if spf_l:
+        i, t = spf_l[0]
+        info = spf_parse(t)
+        out["spf"] = {"found": True, "index": i, "text": t, **info, "issues": spf_issues(info, len(spf_l))}
+    else:
+        out["spf"] = {"found": False, "index": None, "text": "", "mechanisms": ["mx"], "all": "~all", "lookups": 1,
+                      "issues": [issue("warn", "Kein SPF-Record (TXT auf @ mit v=spf1) in der Zonendatei.")]}
+    dk_issues = [issue("ok", "DKIM-Selektor(en) gefunden: " + ", ".join(dk_sel))] if dk_sel else \
+                [issue("info", "Kein DKIM-Eintrag (<selector>._domainkey) in der Zonendatei. Den Schlüssel liefert Ihr Mailserver/Provider.")]
+    for h in dk_revoked:
+        dk_issues.append(issue("warn", f"{h}: leerer p=-Schlüssel – der DKIM-Schlüssel ist widerrufen."))
+    out["dkim"] = {"found": bool(dk_sel), "selectors": dk_sel, "issues": dk_issues}
+    if dm_l:
+        i, t = dm_l[0]
+        tags, order = parse_tags(t)
+        extra = {k: tags[k] for k in order if k not in DMARC_KNOWN and k not in DMARC_DROPPED}
+        out["dmarc"] = {"found": True, "index": i, "text": t, "tags": tags, "extra": extra,
+                        "issues": dmarc_issues(tags, len(dm_l))}
+    else:
+        out["dmarc"] = {"found": False, "index": None, "text": "", "tags": {"p": "none"}, "extra": {},
+                        "issues": [issue("warn", "Kein DMARC-Record (_dmarc) in der Zonendatei.")]}
+    # BIMI
+    dm = out["dmarc"]
+    blockers = []
+    if not dm["found"]:
+        blockers.append("DMARC fehlt")
+    else:
+        p, t = dm["tags"].get("p", "").lower(), dm["tags"]
+        if p not in ("quarantine", "reject"):
+            blockers.append("DMARC-Policy muss quarantine oder reject sein (bei p=none wird BIMI übersprungen)")
+        if t.get("pct") and t["pct"] != "100":
+            blockers.append("pct muss fehlen oder 100 sein")
+        if t.get("sp", "").lower() == "none":
+            blockers.append("sp darf nicht none sein")
+    ready = out["spf"]["found"] and out["dkim"]["found"] and dm["found"]
+    missing = [n for n, ok in (("SPF", out["spf"]["found"]), ("DKIM", out["dkim"]["found"]), ("DMARC", dm["found"])) if not ok]
+    if bi_l:
+        i, h, t = bi_l[0]
+        tags, _ = parse_tags(t)
+        b = bimi_build({"selector": h[: -len("._bimi")], "l": tags.get("l", ""), "a": tags.get("a", "")})
+        out["bimi"] = {"found": True, "index": i, "text": t, "selector": h[: -len("._bimi")],
+                       "l": tags.get("l", ""), "a": tags.get("a", ""), "issues": b["issues"],
+                       "blockers": blockers, "show": True, "missing": missing}
+    else:
+        out["bimi"] = {"found": False, "index": None, "text": "", "selector": "default", "l": "", "a": "",
+                       "issues": [], "blockers": blockers, "show": ready, "missing": missing}
+    return out
+
+
 def clean_domain(payload):
     d = str(payload.get("domain", "")).strip().lower().rstrip(".")
     if not d:
@@ -628,18 +1015,20 @@ def get_key(payload, label="den API-Key"):
     return key
 
 
-def get_records(payload, allow_empty=False):
+def domain_hint(payload):
+    d = str(payload.get("domain", "")).strip().lower().rstrip(".")
+    return d if DOMAIN_RE.match(d) else ""
+
+
+def get_records(payload, allow_empty=False, strict=True):
+    domain = domain_hint(payload)
     recs = []
     for r in payload.get("records") or []:
-        rtype = str(r.get("type", "")).upper()
-        if rtype not in SUPPORTED:
-            raise UserError(f"Eintragstyp '{rtype}' wird nicht unterstützt.")
-        try:
-            ttl = int(r.get("ttl") or DEFAULT_TTL)
-        except (TypeError, ValueError):
-            raise UserError(f"Ungültige TTL bei {r.get('hostname')} ({rtype}).")
-        recs.append({"hostname": str(r.get("hostname", "")).strip() or "@", "type": rtype,
-                     "rdata": str(r.get("rdata", "")).strip(), "ttl": ttl})
+        n = normalize_record(r, domain)
+        err = check_record(n)
+        if err and strict:
+            raise UserError(f"Eintrag '{n['hostname']}' ({n['type']}): {err}.")
+        recs.append(n)
     if not recs and not allow_empty:
         raise UserError("Es ist kein Eintrag ausgewählt.")
     return recs
@@ -701,8 +1090,41 @@ def api_load(payload):
 
 def api_plan(payload):
     ttl_matters = (payload.get("api") or "cloud") != "legacy"
-    plan = make_plan(get_records(payload, allow_empty=True), get_existing(payload), get_mode(payload), ttl_matters)
+    plan = make_plan(get_records(payload, allow_empty=True, strict=False), get_existing(payload),
+                     get_mode(payload), ttl_matters)
     return {k: plan[k] for k in ("items", "others", "counts")}
+
+
+def api_check(payload):
+    """Normalisiert und prüft bearbeitete Einträge (ohne Netcup-Zugriff)."""
+    domain = domain_hint(payload)
+    out = []
+    for r in payload.get("records") or []:
+        n = normalize_record(r, domain)
+        out.append({**n, "error": check_record(n)})
+    return {"records": out}
+
+
+def api_smart(payload):
+    domain = domain_hint(payload)
+    recs = []
+    for r in payload.get("records") or []:
+        n = normalize_record(r, domain)
+        recs.append({**n, "supported": bool(r.get("supported")), "selected": bool(r.get("selected"))})
+    return smart_analyze(recs, domain)
+
+
+def api_smart_build(payload):
+    kind, form, domain = payload.get("kind"), payload.get("form") or {}, domain_hint(payload)
+    if kind == "spf":
+        b = spf_build(form)
+    elif kind == "dmarc":
+        b = dmarc_build(form, domain)
+    elif kind == "bimi":
+        b = bimi_build(form)
+    else:
+        raise UserError(f"Unbekannte Smart-Funktion '{kind}'.")
+    return {**b, "rdata": txt_rdata(b["text"])}
 
 
 def api_push(payload):
@@ -785,7 +1207,8 @@ def api_verify(payload):
     return {"results": results, "info": f"Geprüft gegen {len(existing)} Einträge der Zone ({info})."}
 
 
-ROUTES = {"/api/parse": api_parse, "/api/load": api_load, "/api/plan": api_plan,
+ROUTES = {"/api/parse": api_parse, "/api/check": api_check, "/api/smart": api_smart,
+          "/api/smart_build": api_smart_build, "/api/load": api_load, "/api/plan": api_plan,
           "/api/push": api_push, "/api/verify": api_verify}
 
 
@@ -897,6 +1320,24 @@ HTML = r"""<!DOCTYPE html>
               background:#2a1218; color:var(--err); }
   .modewarn.show { display:block; }
   #cmp { margin:10px 0 4px; }
+  input.cell, select.cell { padding:4px 6px; font-size:.85rem; min-width:60px; }
+  td.dest input.cell { min-width:260px; font-family:ui-monospace,Consolas,monospace; }
+  input.cell.host { min-width:90px; } input.cell.ttl { width:92px; min-width:72px; }
+  button.icon { flex:0 0 auto; padding:2px 8px; font-size:.85rem; margin:0 4px 2px 0; }
+  .cards { display:grid; gap:12px; grid-template-columns:1fr; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:12px; background:#0d1730; }
+  .ctitle { display:flex; gap:8px; align-items:center; margin-bottom:6px; }
+  .chip { font-size:.75rem; padding:1px 8px; border-radius:99px; border:1px solid; }
+  .chip.ok { color:var(--ok); border-color:var(--ok); } .chip.warn { color:var(--warn); border-color:var(--warn); }
+  .iss { font-size:.82rem; margin:3px 0; } .iss.ok { color:var(--ok); } .iss.info { color:var(--muted); }
+  .iss.warn { color:var(--warn); } .iss.error { color:var(--err); }
+  code.out { display:block; padding:8px 10px; background:#0b1326; border:1px solid var(--line); border-radius:6px;
+             word-break:break-all; font-size:.8rem; min-height:2.2em; margin:4px 0; }
+  .presets { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+  .presets button { flex:0 0 auto; padding:5px 10px; font-size:.8rem; }
+  .fgrid { display:grid; gap:8px; grid-template-columns:1fr 1fr; margin-bottom:8px; }
+  .card label { margin-top:6px; }
+  @media (min-width: 900px) { .cards { grid-template-columns:1fr 1fr; } }
   @media (min-width: 720px) {
     main { padding:24px; }
     .grid.two { grid-template-columns:1fr 1fr; }
@@ -969,17 +1410,18 @@ HTML = r"""<!DOCTYPE html>
     </div>
     <div id="cmp" class="small"></div>
 
-    <h3>Einträge aus der Zonendatei</h3>
+    <h3>Einträge aus der Zonendatei <span class="small">(alle Felder sind bearbeitbar)</span></h3>
     <div id="warnings" class="small"></div>
     <label style="display:flex;gap:8px;align-items:center;margin:8px 0;color:var(--text)">
       <input type="checkbox" id="selAll" checked> Alle auswählen
       <span id="count" class="small"></span></label>
     <div class="tablewrap">
       <table>
-        <thead><tr><th></th><th>Host</th><th>Typ</th><th>TTL</th><th>Wert (rdata)</th><th>Status / Vergleich</th></tr></thead>
+        <thead><tr><th></th><th>Host</th><th>Typ</th><th>TTL</th><th>Wert (rdata)</th><th>Status / Vergleich</th><th></th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
+    <div class="row"><button id="btnAddRow" class="secondary">＋ Eintrag hinzufügen</button></div>
 
     <div id="othersBox" style="display:none">
       <h3 id="othersTitle"></h3>
@@ -988,6 +1430,83 @@ HTML = r"""<!DOCTYPE html>
           <thead><tr><th>Host</th><th>Typ</th><th>TTL</th><th>Wert (rdata)</th><th>Aktion</th></tr></thead>
           <tbody id="othersRows"></tbody>
         </table>
+      </div>
+    </div>
+
+    <div id="smartBox" style="display:none">
+      <h3>Smart-Features: E-Mail-Authentifizierung (SPF · DKIM · DMARC · BIMI)</h3>
+      <p class="small">Erkennt die Einträge in der aktuellen Auswahl und baut sie auf Wunsch um. „Übernehmen“ schreibt
+        das Ergebnis in die Tabelle oben (dort lässt es sich mit ↺ zurücksetzen oder per Haken abwählen).</p>
+      <div class="cards">
+
+        <div class="card"><div class="ctitle"><b>SPF</b> <span id="spfChip" class="chip"></span></div>
+          <div id="spfIssues"></div>
+          <label for="spf_mech">Mechanismen (ohne „all“, durch Leerzeichen getrennt)</label>
+          <textarea id="spf_mech" rows="2" spellcheck="false" style="min-height:60px"></textarea>
+          <label for="spf_all">Abschluss</label>
+          <select id="spf_all">
+            <option value="-all">-all – Fail/Reject (strikt)</option>
+            <option value="~all">~all – Softfail</option>
+            <option value="?all">?all – Neutral</option>
+            <option value="">kein „all“</option>
+          </select>
+          <label>Ergebnis</label><code id="spfOut" class="out"></code><div id="spfBuildIssues"></div>
+          <div class="row"><button id="spfApply" class="secondary"></button></div></div>
+
+        <div class="card"><div class="ctitle"><b>DMARC</b> <span id="dmarcChip" class="chip"></span></div>
+          <div id="dmarcIssues"></div>
+          <label>Richtlinie schnell umstellen</label>
+          <div class="presets">
+            <button class="secondary" data-p="none">Beobachten (none)</button>
+            <button class="secondary" data-p="quarantine">Quarantäne</button>
+            <button class="secondary" data-p="reject">Reject</button></div>
+          <div class="fgrid">
+            <div><label for="d_p">p – Richtlinie</label><select id="d_p">
+              <option value="none">none</option><option value="quarantine">quarantine</option><option value="reject">reject</option></select></div>
+            <div><label for="d_sp">sp – Subdomains</label><select id="d_sp">
+              <option value="">wie p</option><option value="none">none</option><option value="quarantine">quarantine</option><option value="reject">reject</option></select></div>
+            <div><label for="d_np">np – nicht existierende Subdomains (neu)</label><select id="d_np">
+              <option value="">nicht setzen</option><option value="none">none</option><option value="quarantine">quarantine</option><option value="reject">reject</option></select></div>
+            <div><label for="d_t">t – Testmodus (neu)</label><select id="d_t">
+              <option value="">nicht setzen</option><option value="y">y (Test)</option><option value="n">n (scharf)</option></select></div>
+            <div><label for="d_adkim">adkim – DKIM-Alignment</label><select id="d_adkim">
+              <option value="">Standard (r)</option><option value="r">relaxed</option><option value="s">strict</option></select></div>
+            <div><label for="d_aspf">aspf – SPF-Alignment</label><select id="d_aspf">
+              <option value="">Standard (r)</option><option value="r">relaxed</option><option value="s">strict</option></select></div>
+          </div>
+          <label for="d_rua">rua – Aggregate-Berichte an (E-Mail, mehrere mit Komma)</label>
+          <input id="d_rua" placeholder="dmarc@beispiel.de" spellcheck="false">
+          <label for="d_ruf">ruf – Forensik-Berichte an (optional)</label>
+          <input id="d_ruf" spellcheck="false">
+          <div class="fgrid" style="margin-top:6px">
+            <div><label for="d_fo">fo – Fehlerberichte (z. B. 1 oder 0:d:s)</label><input id="d_fo" spellcheck="false"></div>
+            <div><label for="d_pct">pct – veraltet (optional, 0–100)</label><input id="d_pct" inputmode="numeric"></div>
+          </div>
+          <label>Ergebnis</label><code id="dmarcOut" class="out"></code><div id="dmarcBuildIssues"></div>
+          <div class="row"><button id="dmarcApply" class="secondary"></button></div></div>
+
+        <div class="card"><div class="ctitle"><b>DKIM</b> <span id="dkimChip" class="chip"></span></div>
+          <div id="dkimIssues"></div>
+          <p class="small">DKIM wird nur erkannt (Selektoren unter <code>&lt;selector&gt;._domainkey</code>). Den öffentlichen Schlüssel
+            erzeugt Ihr Mailserver bzw. Provider.</p></div>
+
+        <div class="card"><div class="ctitle"><b>BIMI</b> <span id="bimiChip" class="chip"></span></div>
+          <div id="bimiIssues"></div>
+          <div id="bimiInfo" class="small"></div>
+          <div id="bimiForm">
+            <div id="bimiBlock"></div>
+            <p class="small">BIMI zeigt Ihr Logo im Postfach des Empfängers. Das Logo muss als SVG Tiny PS per HTTPS erreichbar
+              sein; Gmail verlangt zusätzlich ein Zertifikat (VMC/CMC, als .pem).</p>
+            <label for="b_l">l – Logo-URL (https, SVG Tiny PS)</label>
+            <input id="b_l" placeholder="https://beispiel.de/bimi/logo.svg" spellcheck="false">
+            <label for="b_a">a – Zertifikat-URL (VMC/CMC, .pem, optional)</label>
+            <input id="b_a" placeholder="https://beispiel.de/bimi/zertifikat.pem" spellcheck="false">
+            <label for="b_sel">Selector</label>
+            <input id="b_sel" value="default" spellcheck="false">
+            <label>Ergebnis</label><code id="bimiOut" class="out"></code><div id="bimiBuildIssues"></div>
+            <div class="row"><button id="bimiApply" class="secondary"></button></div>
+          </div></div>
+
       </div>
     </div>
 
@@ -1084,49 +1603,121 @@ function td(text, cls) {
   return c;
 }
 
-function render() {
+const TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'NS', 'TLSA', 'DS', 'SSHFP', 'OPENPGPKEY', 'SMIMEA'];
+const FIELDS = ['hostname', 'type', 'ttl', 'rdata'];
+
+function markEdited(r) {
+  r.edited = !r.added && !!r.orig && FIELDS.some(k => String(r[k]) !== String(r.orig[k]));
+}
+
+function cellInput(cls, value, onInput) {
+  const i = document.createElement('input');
+  i.className = 'cell ' + cls; i.value = value; i.spellcheck = false;
+  i.addEventListener('input', () => { onInput(i.value); scheduleRefresh(450); });
+  i.addEventListener('change', () => scheduleRefresh(0));
+  return i;
+}
+
+function rowEl(r) {
+  const tr = document.createElement('tr');
+  const v = {tr};
+  Object.defineProperty(r, '_v', {value: v, enumerable: false, writable: true, configurable: true});
+  const c0 = document.createElement('td');
+  v.cb = document.createElement('input'); v.cb.type = 'checkbox';
+  v.cb.addEventListener('change', () => { r.selected = v.cb.checked; updateButtons(); scheduleRefresh(0); });
+  c0.appendChild(v.cb); tr.appendChild(c0);
+  const cell = (key, cls) => {
+    const c = document.createElement('td');
+    if (key === 'rdata') c.className = 'dest';
+    if (r.locked) { c.textContent = r[key]; return c; }
+    v[key] = cellInput(cls, String(r[key] === undefined || r[key] === null ? '' : r[key]),
+                       val => { r[key] = val; markEdited(r); });
+    c.appendChild(v[key]);
+    return c;
+  };
+  tr.appendChild(cell('hostname', 'host'));
+  const ct = document.createElement('td');
+  if (r.locked) ct.textContent = r.type;
+  else {
+    v.type = document.createElement('select'); v.type.className = 'cell';
+    (TYPES.includes(r.type) ? TYPES : TYPES.concat([r.type])).forEach(t => {
+      const o = document.createElement('option'); o.value = o.textContent = t; v.type.appendChild(o);
+    });
+    v.type.value = r.type;
+    v.type.addEventListener('change', () => { r.type = v.type.value; markEdited(r); scheduleRefresh(0); });
+    ct.appendChild(v.type);
+  }
+  tr.appendChild(ct);
+  tr.appendChild(cell('ttl', 'ttl'));
+  tr.appendChild(cell('rdata', 'rd'));
+  v.st = document.createElement('td'); tr.appendChild(v.st);
+  v.act = document.createElement('td'); tr.appendChild(v.act);
+  return tr;
+}
+
+function buildRows() {
   const body = $('rows');
   body.innerHTML = '';
+  records.forEach(r => body.appendChild(rowEl(r)));
+  updateRows();
+}
+
+function iconBtn(text, title, fn) {
+  const b = document.createElement('button');
+  b.className = 'secondary icon'; b.textContent = text; b.title = title;
+  b.addEventListener('click', fn);
+  return b;
+}
+
+function updateRows() {
   records.forEach(r => {
-    const tr = document.createElement('tr');
-    if (!r.supported) tr.className = 'disabled';
-    const c0 = document.createElement('td');
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = r.supported && r.selected; cb.disabled = !r.supported;
-    cb.addEventListener('change', () => { r.selected = cb.checked; updateButtons(); scheduleReplan(); });
-    c0.appendChild(cb); tr.appendChild(c0);
-    tr.appendChild(td(r.hostname));
-    tr.appendChild(td(r.type));
-    tr.appendChild(td(r.ttl));
-    tr.appendChild(td(r.rdata, 'dest'));
+    const v = r._v;
+    if (!v) return;
+    markEdited(r);
+    v.tr.className = (r.locked && !r.supported) ? 'disabled' : '';
+    v.cb.checked = !!(r.supported && r.selected); v.cb.disabled = !r.supported;
+    FIELDS.forEach(k => {
+      const inp = v[k], val = String(r[k] === undefined || r[k] === null ? '' : r[k]);
+      if (inp && document.activeElement !== inp && inp.value !== val) inp.value = val;
+    });
     let st = '', cls = '';
     if (r.statusText) { st = r.statusText; cls = r.statusCls; }
+    else if (!r.locked && r.error) { st = '✗ ' + r.error; cls = 'st-error'; }
     else if (r.planText) { st = r.planText; cls = r.planCls; }
-    else if (!r.supported) { st = r.note; cls = 'st-note'; }
-    tr.appendChild(td(st, cls));
-    body.appendChild(tr);
+    else if (!r.supported) { st = r.note || ''; cls = 'st-note'; }
+    v.st.textContent = st + (r.edited ? '  ✎ geändert' : '') + (r.added ? '  ＋ hinzugefügt' : '');
+    v.st.className = cls;
+    v.act.innerHTML = '';
+    if (r.edited) v.act.appendChild(iconBtn('↺', 'Auf den Wert aus der Zonendatei zurücksetzen', () => {
+      Object.assign(r, r.orig); updateRows(); scheduleRefresh(0);
+    }));
+    if (r.added) v.act.appendChild(iconBtn('✕', 'Eintrag entfernen', () => {
+      records.splice(records.indexOf(r), 1); buildRows(); scheduleRefresh(0);
+    }));
   });
   $('selAll').checked = records.filter(r => r.supported).every(r => r.selected);
-
-  const box = $('othersBox'), ob = $('othersRows');
-  ob.innerHTML = '';
-  if (!existing) { box.style.display = 'none'; }
-  else {
-    box.style.display = '';
-    $('othersTitle').textContent = others.length
-      ? 'Nur bei netcup vorhanden (nicht in der Auswahl): ' + others.length
-      : 'Nur bei netcup vorhanden (nicht in der Auswahl): keine';
-    others.forEach(o => {
-      const tr = document.createElement('tr');
-      tr.appendChild(td(o.name)); tr.appendChild(td(o.type));
-      tr.appendChild(td(o.ttl === null ? '' : o.ttl)); tr.appendChild(td(o.rdata, 'dest'));
-      tr.appendChild(td(MARK[o.action] + o.reason, 'st-' + o.action));
-      ob.appendChild(tr);
-    });
-  }
+  renderOthers();
   updateButtons();
 }
+
+function renderOthers() {
+  const box = $('othersBox'), ob = $('othersRows');
+  ob.innerHTML = '';
+  if (!existing) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  $('othersTitle').textContent = others.length
+    ? 'Nur bei netcup vorhanden (nicht in der Auswahl): ' + others.length
+    : 'Nur bei netcup vorhanden (nicht in der Auswahl): keine';
+  others.forEach(o => {
+    const tr = document.createElement('tr');
+    tr.appendChild(td(o.name)); tr.appendChild(td(o.type));
+    tr.appendChild(td(o.ttl === null ? '' : o.ttl)); tr.appendChild(td(o.rdata, 'dest'));
+    tr.appendChild(td(MARK[o.action] + o.reason, 'st-' + o.action));
+    ob.appendChild(tr);
+  });
+}
+
+function render() { updateRows(); }
 
 function showSummary() {
   if (!counts) { $('cmp').textContent = ''; return; }
@@ -1136,18 +1727,57 @@ function showSummary() {
 }
 
 async function replan() {
-  if (!existing) { render(); return; }
+  if (!existing) {
+    records.forEach(r => { r.planText = ''; r.planCls = ''; });
+    updateRows();
+    return;
+  }
   const sel = selected();
   try {
-    const d = await api('/api/plan', {records: sel, existing: existing, mode: mode(), api: $('api').value});
+    const d = await api('/api/plan', {records: sel, existing: existing, mode: mode(), api: $('api').value,
+                                      domain: $('domain').value});
     records.forEach(r => { r.planText = ''; r.planCls = ''; });
     sel.forEach((r, i) => { r.planText = MARK[d.items[i].state] + d.items[i].message; r.planCls = 'st-' + d.items[i].state; });
     others = d.others; counts = d.counts;
     showSummary();
   } catch (e) { setMsg('error', e.message); }
-  render();
+  updateRows();
 }
-function scheduleReplan() { clearTimeout(planTimer); planTimer = setTimeout(replan, 150); }
+
+// Prüfen (normalisieren/validieren) -> Vergleich -> Smart-Analyse, entprellt und gegen Überholen gesichert
+let refreshTimer = null, refreshSeq = 0;
+function scheduleRefresh(ms) { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, ms === undefined ? 150 : ms); }
+function scheduleReplan() { scheduleRefresh(150); }
+
+async function refresh() {
+  if (!records.length) return;
+  const my = ++refreshSeq;
+  const snap = records.map(r => JSON.stringify(FIELDS.map(k => r[k])));
+  try {
+    const c = await api('/api/check', {domain: $('domain').value,
+      records: records.map(r => ({hostname: r.hostname, type: r.type, ttl: r.ttl, rdata: r.rdata}))});
+    if (my !== refreshSeq) return;
+    c.records.forEach((n, i) => {
+      const r = records[i];
+      if (!r || r.locked) return;
+      if (snap[i] === JSON.stringify(FIELDS.map(k => r[k]))) {   // nur übernehmen, wenn nicht inzwischen weiter bearbeitet
+        FIELDS.forEach(k => {
+          const inp = r._v && r._v[k];
+          if (n[k] !== null && (!inp || document.activeElement !== inp)) r[k] = n[k];
+        });
+      }
+      const was = r.supported;
+      r.error = n.error;
+      r.supported = !n.error;
+      r.note = n.error || '';
+      if (!was && r.supported) r.selected = true;
+    });
+    updateRows();
+    await replan();
+    if (my !== refreshSeq) return;
+    await smartRefresh();
+  } catch (e) { setMsg('error', e.message); }
+}
 
 function resetCompare() {
   existing = null; others = []; counts = null;
@@ -1172,11 +1802,13 @@ $('btnParse').addEventListener('click', async () => {
   try {
     const d = await api('/api/parse', {domain: $('domain').value, zone: $('zone').value,
                                        default_ttl: $('defttl').value});
-    records = d.records.map(r => ({...r, selected: r.supported}));
+    records = d.records.map(r => ({...r, selected: r.supported,
+      orig: {hostname: r.hostname, type: r.type, ttl: r.ttl, rdata: r.rdata}}));
     resetCompare();
     $('previewBox').style.display = '';
     $('warnings').textContent = d.warnings.join('\n');
-    render();
+    buildRows();
+    scheduleRefresh(0);
     const skipped = records.filter(r => !r.supported).length;
     setMsg(skipped ? 'info' : 'success',
       records.length + ' Einträge gefunden' + (skipped ? ', davon ' + skipped + ' nicht übertragbar (siehe Status).' : '.') +
@@ -1197,6 +1829,145 @@ $('btnLoad').addEventListener('click', async () => {
   } catch (e) { setMsg('error', e.message); }
   busy(false);
 });
+
+$('btnAddRow').addEventListener('click', () => {
+  const r = {hostname: '', type: 'A', ttl: Number($('defttl').value) || 86400, rdata: '', supported: false,
+             selected: true, note: 'Bitte ausfüllen', locked: false, added: true, orig: null};
+  records.push(r);
+  buildRows();
+  r._v.hostname.focus();
+  scheduleRefresh(0);
+});
+
+// ---------------- Smart-Features ----------------
+let smartData = null, smartSeq = 0;
+const built = {}, smartKeys = {}, previewTimers = {};
+const LVL = {ok: '✓ ', info: 'ℹ ', warn: '⚠ ', error: '✗ '};
+
+function showIssues(id, list) {
+  const box = $(id);
+  box.innerHTML = '';
+  (list || []).forEach(i => {
+    const d = document.createElement('div');
+    d.className = 'iss ' + i.level; d.textContent = LVL[i.level] + i.text;
+    box.appendChild(d);
+  });
+}
+
+function chip(id, found, yes, no) {
+  const c = $(id);
+  c.textContent = found ? (yes || '✓ in Zonendatei') : (no || '✗ nicht in Zonendatei');
+  c.className = 'chip ' + (found ? 'ok' : 'warn');
+}
+
+function getForm(kind) {
+  if (kind === 'spf') return {mechanisms: $('spf_mech').value, all: $('spf_all').value};
+  if (kind === 'dmarc') {
+    const f = {extra: smartData ? smartData.dmarc.extra : {}};
+    ['p', 'sp', 'np', 't', 'adkim', 'aspf', 'rua', 'ruf', 'fo', 'pct'].forEach(k => f[k] = $('d_' + k).value);
+    return f;
+  }
+  return {selector: $('b_sel').value, l: $('b_l').value, a: $('b_a').value};
+}
+
+async function preview(kind) {
+  try {
+    const b = await api('/api/smart_build', {kind: kind, form: getForm(kind), domain: $('domain').value});
+    built[kind] = b;
+    $(kind + 'Out').textContent = b.hostname + '   TXT   ' + b.text;
+    showIssues(kind + 'BuildIssues', b.issues);
+    $(kind + 'Apply').disabled = !b.ok;
+  } catch (e) {
+    built[kind] = null;
+    $(kind + 'Out').textContent = '';
+    showIssues(kind + 'BuildIssues', [{level: 'error', text: e.message}]);
+    $(kind + 'Apply').disabled = true;
+  }
+}
+function schedulePreview(kind, ms) {
+  clearTimeout(previewTimers[kind]);
+  previewTimers[kind] = setTimeout(() => preview(kind), ms === undefined ? 250 : ms);
+}
+
+function fillIfChanged(kind, data, fill) {   // Formular nur neu füllen, wenn sich der zugrunde liegende Record geändert hat
+  const key = JSON.stringify([data.found, data.index, data.text]);
+  if (smartKeys[kind] !== key) { smartKeys[kind] = key; fill(); schedulePreview(kind, 0); }
+}
+
+async function smartRefresh() {
+  const my = ++smartSeq;
+  const d = await api('/api/smart', {domain: $('domain').value,
+    records: records.map(r => ({hostname: r.hostname, type: r.type, ttl: r.ttl, rdata: r.rdata,
+                                supported: r.supported, selected: r.selected}))});
+  if (my !== smartSeq) return;
+  smartData = d;
+  renderSmart();
+}
+
+function renderSmart() {
+  const d = smartData;
+  $('smartBox').style.display = records.length ? '' : 'none';
+
+  chip('spfChip', d.spf.found); showIssues('spfIssues', d.spf.issues);
+  $('spfApply').textContent = d.spf.found ? 'In Tabelle übernehmen' : 'Als neuen Eintrag hinzufügen';
+  fillIfChanged('spf', d.spf, () => {
+    $('spf_mech').value = d.spf.mechanisms.join(' ');
+    $('spf_all').value = ['-all', '~all', '?all'].includes(d.spf.all) ? d.spf.all : '';
+  });
+
+  chip('dmarcChip', d.dmarc.found); showIssues('dmarcIssues', d.dmarc.issues);
+  $('dmarcApply').textContent = d.dmarc.found ? 'In Tabelle übernehmen' : 'Als neuen Eintrag hinzufügen';
+  fillIfChanged('dmarc', d.dmarc, () => {
+    ['p', 'sp', 'np', 't', 'adkim', 'aspf'].forEach(k => { $('d_' + k).value = (d.dmarc.tags[k] || '').toLowerCase(); });
+    if (!$('d_p').value) $('d_p').value = 'none';
+    ['rua', 'ruf', 'fo', 'pct'].forEach(k => { $('d_' + k).value = d.dmarc.tags[k] || ''; });
+  });
+
+  chip('dkimChip', d.dkim.found); showIssues('dkimIssues', d.dkim.issues);
+
+  const b = d.bimi;
+  chip('bimiChip', b.found);
+  const issues = b.issues.slice();
+  if (!b.found && b.show) issues.unshift({level: 'info', text: 'SPF, DKIM und DMARC sind gesetzt – ein BIMI-Eintrag (Logo im Postfach) fehlt noch.'});
+  showIssues('bimiIssues', issues);
+  $('bimiForm').style.display = b.show ? '' : 'none';
+  $('bimiInfo').textContent = b.show ? '' :
+    'BIMI lässt sich erst sinnvoll einrichten, wenn SPF, DKIM und DMARC gesetzt sind – es fehlt: ' + b.missing.join(', ') + '.';
+  showIssues('bimiBlock', b.blockers.map(t => ({level: 'warn', text: 'Voraussetzung nicht erfüllt: ' + t + '.'})));
+  $('bimiApply').textContent = b.found ? 'In Tabelle übernehmen' : 'Als neuen Eintrag hinzufügen';
+  fillIfChanged('bimi', b, () => { $('b_sel').value = b.selector || 'default'; $('b_l').value = b.l || ''; $('b_a').value = b.a || ''; });
+}
+
+function applySmart(kind) {
+  const b = built[kind], d = smartData && smartData[kind];
+  if (!b || !b.ok || !d) return;
+  if (d.found && d.index !== null && records[d.index]) {
+    const r = records[d.index];
+    r.hostname = b.hostname; r.type = 'TXT'; r.rdata = b.rdata;
+  } else {
+    records.push({hostname: b.hostname, type: 'TXT', ttl: Number($('defttl').value) || 86400, rdata: b.rdata,
+                  supported: false, selected: true, note: '', locked: false, added: true, orig: null});
+    d.found = true; d.index = records.length - 1;   // Doppel-Klick darf keinen zweiten Eintrag anlegen
+    buildRows();
+  }
+  updateRows();
+  scheduleRefresh(0);
+  setMsg('success', kind.toUpperCase() + '-Eintrag in die Tabelle übernommen. Mit „Übertragen“ wird er zu netcup geschrieben.');
+}
+
+const SMART_FIELDS = {spf: ['spf_mech', 'spf_all'],
+  dmarc: ['d_p', 'd_sp', 'd_np', 'd_t', 'd_adkim', 'd_aspf', 'd_rua', 'd_ruf', 'd_fo', 'd_pct'],
+  bimi: ['b_sel', 'b_l', 'b_a']};
+Object.keys(SMART_FIELDS).forEach(kind => {
+  SMART_FIELDS[kind].forEach(id => {
+    $(id).addEventListener('input', () => schedulePreview(kind));
+    $(id).addEventListener('change', () => schedulePreview(kind));
+  });
+  $(kind + 'Apply').addEventListener('click', () => applySmart(kind));
+});
+document.querySelectorAll('.presets button').forEach(b => b.addEventListener('click', () => {
+  $('d_p').value = b.dataset.p; schedulePreview('dmarc', 0);
+}));
 
 function txtq(v) { return v.startsWith('"') ? v : '"' + v.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
 
