@@ -1,0 +1,125 @@
+"""Lokaler Webserver (nur 127.0.0.1): statisches Frontend + JSON-API."""
+import json
+import sys
+import time
+import traceback
+import urllib.parse
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from .api import ROUTES
+from .config import APP, DATA_DIR, DEFAULT_TIMEOUT, ENV_FILE, SETTINGS_DEFAULTS, ensure_dirs, write_env
+from .errors import NetcupError, UserError
+from .tasks import LOG, TASKS
+from .transport import STATE
+
+STATIC = Path(__file__).resolve().parent / "static"
+MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+        ".js": "application/javascript; charset=utf-8", ".svg": "image/svg+xml"}
+NO_LOG = {"/api/logs", "/api/cert_status", "/api/settings_get", "/api/acme_info"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "NetcupTool"
+
+    def log_message(self, *a):  # kein Zugriffslog auf der Konsole
+        pass
+
+    def host_ok(self):
+        host = (self.headers.get("Host") or "").split(":")[0]
+        return host in ("127.0.0.1", "localhost")
+
+    def send_bytes(self, code, body, ctype):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, code, obj):
+        self.send_bytes(code, json.dumps(obj).encode(), "application/json; charset=utf-8")
+
+    def do_GET(self):
+        if not self.host_ok():
+            return self.send_bytes(403, b"Forbidden", "text/plain")
+        path = urllib.parse.urlparse(self.path).path
+        name = "index.html" if path in ("/", "/index.html") else path[len("/static/"):] if path.startswith("/static/") else ""
+        f = STATIC / name
+        if not name or "/" in name or "\\" in name or f.suffix not in MIME or not f.is_file():
+            return self.send_bytes(404, b"Not found", "text/plain")
+        self.send_bytes(200, f.read_bytes(), MIME[f.suffix])
+
+    def do_POST(self):
+        if not self.host_ok():
+            return self.send_json(403, {"ok": False, "error": "Zugriff nur über localhost erlaubt."})
+        origin = self.headers.get("Origin")
+        if origin and urllib.parse.urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
+            return self.send_json(403, {"ok": False, "error": "Anfragen von fremden Webseiten sind nicht erlaubt."})
+        tid = None
+        path = self.path
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 5_000_000:
+                raise UserError("Anfrage zu groß (max. 5 MB).")
+            route = ROUTES.get(path)
+            if not route:
+                return self.send_json(404, {"ok": False, "error": "Unbekannter Endpunkt."})
+            fn, label = route
+            try:
+                payload = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                raise UserError("Ungültige Anfrage (kein gültiges JSON).")
+            for k in ("apikey", "apipassword"):
+                LOG.register_secret(payload.get(k))
+            STATE.insecure = bool(payload.get("insecure"))
+            try:
+                STATE.timeout = min(max(int(payload.get("timeout") or DEFAULT_TIMEOUT), 5), 600)
+            except (TypeError, ValueError):
+                raise UserError("Der Timeout muss eine ganze Zahl in Sekunden sein (5–600).")
+            if label:
+                tid = TASKS.start(label, str(payload.get("domain") or ""))
+            t0 = time.time()
+            result = fn(payload)
+            if tid:
+                TASKS.finish(tid, "ok", result.get("info", "") if isinstance(result, dict) else "")
+                LOG.info("api", f"{label} ({payload.get('domain') or '-'}) ok in {int((time.time() - t0) * 1000)} ms"
+                         + (f": {result['info']}" if isinstance(result, dict) and result.get("info") else ""))
+            self.send_json(200, {"ok": True, **result})
+        except (UserError, NetcupError) as e:
+            if tid:
+                TASKS.finish(tid, "error", str(e))
+            if path not in NO_LOG:
+                LOG.error("api", f"{path[5:]}: {e}")
+            self.send_json(200, {"ok": False, "error": str(e)})
+        except Exception as e:  # unerwartet
+            traceback.print_exc()
+            if tid:
+                TASKS.finish(tid, "error", str(e))
+            LOG.error("api", f"{path[5:]}: Interner Fehler: {e}")
+            self.send_json(500, {"ok": False, "error": f"Interner Fehler: {e}"})
+
+
+def main(argv=None):
+    argv = sys.argv if argv is None else argv
+    port = int(argv[1]) if len(argv) > 1 else 8080
+    first = not ENV_FILE.exists()
+    ensure_dirs()
+    if first:  # Erststart: Datenordner + .env mit Standardwerten anlegen
+        write_env(dict(SETTINGS_DEFAULTS))
+        APP["first_run"] = True
+        print(f"Erster Start: Einstellungsordner angelegt in {DATA_DIR}")
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    url = f"http://127.0.0.1:{port}"
+    LOG.info("server", f"Gestartet auf {url}, Datenordner {DATA_DIR}")
+    print(f"Netcup DNS-Tool läuft auf {url}  (Beenden mit Strg+C)")
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nBeendet.")

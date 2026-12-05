@@ -1,0 +1,79 @@
+'use strict';
+/* Tab 5: Zertifikate per ACME DNS-01 anfordern, auflisten, exportieren (Public- und Private Key) */
+(function () {
+  const el = NT.el;
+  let running = false;
+
+  function names() {
+    const d = $('domain').value.trim().toLowerCase() || 'beispiel.de';
+    $('nmApex').textContent = d; $('nmWild').textContent = '*.' + d;
+  }
+  NT.on('domain', names);
+  NT.on('acmeinfo', () => {
+    const i = NT.acmeInfo || {};
+    $('certCa').textContent = i.directory ? 'CA: ' + i.directory + (i.account_uri ? ' · Konto vorhanden' : ' · Konto wird beim ersten Zertifikat angelegt') : '';
+  });
+
+  function save(name, mime, b64) {
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const a = el('a', {href: URL.createObjectURL(new Blob([bytes], {type: mime})), download: name});
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  const exportCert = (c, fmt, file) => NT.guard(async () => {
+    let password = '';
+    if (fmt === 'pfx') { password = prompt('Passwort für die PFX-Datei (wird beim Import benötigt):'); if (!password) return; }
+    const d = await NT.api('cert_export', {domain: c.domain, id: c.id, format: fmt, file: file, password: password}, false);
+    save(d.filename, d.mime, d.b64);
+    NT.toast(d.filename + ' exportiert' + (file === 'privkey' || fmt === 'zip' || fmt === 'pfx' ? ' – enthält den privaten Schlüssel, sicher aufbewahren.' : '.'), 'ok');
+  });
+
+  async function list() {
+    const d = await NT.api('cert_list', {}, false);
+    $('certNone').textContent = d.certs.length ? '' : 'Noch keine Zertifikate ausgestellt.';
+    $('certList').replaceChildren(...d.certs.map(c => {
+      const staging = c.ca.indexOf('staging') >= 0;
+      return el('div', {class: 'panel'},
+        el('div', {}, el('b', {}, c.names.join(', '))),
+        el('div', {class: 'small ' + (c.days_left < 14 ? 'st-err' : 'st-ok')}, `gültig bis ${c.not_after.slice(0, 10)} (${c.days_left >= 0 ? 'noch ' + c.days_left + ' Tage' : 'abgelaufen'})`),
+        el('div', {class: 'small'}, `${c.key_type}${staging ? ' · Staging (nicht vertrauenswürdig)' : ''} · ausgestellt ${c.id} · ${c.path}`),
+        el('div', {class: 'row'},
+          el('button', {class: 'sec small', title: 'Zertifikat (öffentlicher Teil)', onclick: exportCert(c, 'file', 'cert')}, 'Public: cert.pem'),
+          el('button', {class: 'sec small', title: 'Zertifikat + Zwischenzertifikate', onclick: exportCert(c, 'file', 'fullchain')}, 'Public: fullchain.pem'),
+          el('button', {class: 'sec small', onclick: exportCert(c, 'file', 'chain')}, 'chain.pem'),
+          el('button', {class: 'sec small', title: 'Privater Schlüssel – geheim halten', onclick: exportCert(c, 'file', 'privkey')}, '🔑 Private: privkey.pem'),
+          el('button', {class: 'blue small', onclick: exportCert(c, 'zip')}, 'Alles als ZIP'),
+          el('button', {class: 'sec small', onclick: exportCert(c, 'pfx')}, 'PFX …')));
+    }));
+  }
+  NT.on('tab:certs', NT.guard(list));
+  NT.on('init', names);
+  $('btnCertList').addEventListener('click', NT.guard(list));
+
+  async function poll(job) {
+    const log = $('certLog');
+    let since = 0;
+    for (;;) {
+      await new Promise(r => setTimeout(r, 1500));
+      const d = await NT.api('cert_status', {job: job, since: since}, false);
+      if (d.log.length) { log.textContent += (log.textContent ? '\n' : '') + d.log.join('\n'); log.scrollTop = log.scrollHeight; }
+      since = d.next;
+      if (d.state === 'ok') { NT.toast('Zertifikat ausgestellt (gültig bis ' + d.result.not_after.slice(0, 10) + '). Unten exportieren.', 'ok'); return; }
+      if (d.state === 'error') { NT.toast(d.error || 'Zertifikatsanforderung fehlgeschlagen.', 'err'); return; }
+    }
+  }
+  $('btnCert').addEventListener('click', NT.guard(async () => {
+    if (running) return;
+    running = true; $('btnCert').disabled = true;
+    const log = $('certLog'); log.classList.remove('hidden'); log.textContent = '';
+    try {
+      const d = await NT.api('cert_start', {apex: $('cert_apex').checked, wildcard: $('cert_wc').checked, extra: $('cert_extra').value, acme: NT.acmeSettings()});
+      await poll(d.job);
+    } catch (e) { log.textContent = '✗ ' + e.message; throw e; }
+    finally {
+      running = false; $('btnCert').disabled = false;
+      try { await list(); const r = await NT.api('acme_info', NT.acmeSettings(), false); NT.acmeInfo = r; NT.emit('acmeinfo'); } catch (e) { /* egal */ }
+    }
+  }));
+})();

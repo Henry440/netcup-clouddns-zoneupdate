@@ -1,0 +1,43 @@
+"""Kryptografie-Helfer über die openssl-Kommandozeile (keine Python-Abhängigkeiten)."""
+import base64
+import shutil
+import subprocess
+
+from .config import write_private
+from .errors import UserError
+
+
+def have_openssl():
+    return bool(shutil.which("openssl"))
+
+
+def b64u(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def openssl(args, data=None, env=None):
+    exe = shutil.which("openssl")
+    if not exe:
+        raise UserError("OpenSSL wurde nicht gefunden. Für Zertifikate muss die Kommandozeilen-Version von OpenSSL "
+                        "installiert und im PATH sein (Linux: Paket „openssl“; Windows z. B. über Git for Windows "
+                        "oder winget install ShiningLight.OpenSSL.Light).")
+    try:
+        p = subprocess.run([exe] + list(args), input=data, capture_output=True, timeout=120, env=env)
+    except subprocess.TimeoutExpired:
+        raise UserError("Ein OpenSSL-Aufruf hat zu lange gedauert (Abbruch nach 120 s).")
+    if p.returncode:
+        raise UserError(f"OpenSSL-Fehler bei '{args[0]}': " + p.stderr.decode(errors="replace").strip()[:400])
+    return p.stdout
+
+
+def gen_key(path, key_type):
+    if key_type == "ed25519":
+        args = ["genpkey", "-algorithm", "ED25519"]
+    elif key_type.startswith("ec"):
+        # named_curve erzwingen: sonst erzeugen manche OpenSSL-Versionen explizite Kurvenparameter,
+        # die Let's Encrypt ablehnt ("invalid ECDSA parameters")
+        args = ["genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:" + {"ec256": "P-256", "ec384": "P-384"}[key_type],
+                "-pkeyopt", "ec_param_enc:named_curve"]
+    else:
+        args = ["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:" + key_type[3:]]
+    write_private(path, openssl(args))

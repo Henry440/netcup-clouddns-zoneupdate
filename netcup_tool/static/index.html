@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>netcup DNS-Tool</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>netcup DNS-Tool</h1>
+  <div class="hdr">
+    <input id="domain" placeholder="Domain, z. B. beispiel.de" autocomplete="off" spellcheck="false" aria-label="Domain">
+    <button id="hLoad" class="blue">Records laden</button>
+    <span id="dirty"></span>
+    <button id="hApply" class="hidden">Übertragen</button>
+  </div>
+  <nav id="tabs">
+    <button data-tab="settings">1 Einstellungen</button>
+    <button data-tab="zone">2 Zonendatei</button>
+    <button data-tab="mail">3 Mail-Auth</button>
+    <button data-tab="caa">4 CAA</button>
+    <button data-tab="certs">5 Zertifikate</button>
+    <button data-tab="records">6 Records</button>
+    <button data-tab="export">7 Zone erzeugen</button>
+    <button data-tab="logs">8 Logs <span id="logBadge" class="badge hidden"></span></button>
+  </nav>
+</header>
+<main>
+
+<!-- 1 Einstellungen -->
+<section class="tab" id="tab-settings">
+  <h2>Einstellungen &amp; Setup</h2>
+  <div class="panel">
+    <h3 style="margin-top:0">Setup-Status</h3>
+    <div id="setupInfo" class="small"></div>
+    <div id="firstRun" class="hint hidden"></div>
+    <div id="opensslWarn" class="hint warn hidden"><b>OpenSSL fehlt.</b> Für Zertifikate und DKIM-Schlüssel wird die Kommandozeilen-Version von OpenSSL benötigt
+      (Linux: Paket <code>openssl</code>; Windows z. B. <code>winget install ShiningLight.OpenSSL.Light</code>) und muss im PATH liegen.</div>
+    <div class="row"><button id="btnTest" class="sec">Verbindung testen</button><span class="small" id="testInfo"></span></div>
+  </div>
+  <div class="panel">
+    <h3 style="margin-top:0">netcup-Zugang</h3>
+    <div class="grid two">
+      <div><label for="api">API</label>
+        <select id="api"><option value="cloud">CloudDNS REST-API (neu, empfohlen)</option><option value="legacy">Legacy-API (CCP, alt)</option></select></div>
+      <div><label for="apikey">API-Key</label><input id="apikey" type="password" autocomplete="off" spellcheck="false"></div>
+      <div class="legacy hidden"><label for="customer">Kundennummer (Legacy)</label><input id="customer" inputmode="numeric" autocomplete="off"></div>
+      <div class="legacy hidden"><label for="apipassword">API-Passwort (Legacy)</label><input id="apipassword" type="password" autocomplete="off"></div>
+      <div><label for="timeout">API-Timeout (Sekunden)</label><input id="timeout" type="number" min="5" max="600" value="120" inputmode="numeric"></div>
+      <div><label for="defttl">Standard-TTL (Sekunden, wenn nichts angegeben)</label><input id="defttl" type="number" min="1" value="86400" inputmode="numeric"></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="insecure"><span>TLS-Zertifikatsfehler ignorieren <span class="small">(unsicher – nur bei TLS-Inspektion durch Firewall/Proxy; gilt auch für ACME)</span></span></label>
+    <label class="chk"><input type="checkbox" id="saveKey"><span>API-Key (und Legacy-Passwort) in der <code>.env</code> speichern
+      <span class="small">(Klartext, Dateirechte nur für den Benutzer – nur auf vertrauenswürdigen Rechnern)</span></span></label>
+    <div class="hint small" id="apiHint"></div>
+  </div>
+  <div class="panel">
+    <h3 style="margin-top:0">Zertifikate (ACME)</h3>
+    <div class="grid two">
+      <div><label for="s_email">E-Mail für das ACME-Konto</label><input id="s_email" type="email" autocomplete="off" placeholder="admin@beispiel.de"></div>
+      <div><label for="s_ca">Zertifizierungsstelle</label><select id="s_ca"></select></div>
+      <div id="s_dirBox" class="hidden" style="grid-column:1/-1"><label for="s_dir">ACME-Directory-URL</label><input id="s_dir" placeholder="https://…/directory"></div>
+      <div><label for="s_keytype">Schlüsselart des Zertifikats</label><select id="s_keytype">
+        <option value="ec256">ECDSA P-256 (empfohlen)</option><option value="ec384">ECDSA P-384</option>
+        <option value="rsa2048">RSA 2048</option><option value="rsa3072">RSA 3072</option><option value="rsa4096">RSA 4096</option></select></div>
+      <div><label for="s_acmettl">TTL der Challenge-Einträge (s)</label><input id="s_acmettl" type="number" min="1" value="300"></div>
+      <div><label for="s_dnscheck">Vor der Validierung warten</label><select id="s_dnscheck">
+        <option value="auto">bis die Nameserver den Eintrag liefern (Direktabfrage)</option><option value="wait">feste Wartezeit</option></select></div>
+      <div><label for="s_dnswait">Wartezeit bzw. Höchstdauer (s)</label><input id="s_dnswait" type="number" min="0" max="3600" value="900"></div>
+      <div><label for="s_dnsint">Prüfintervall (Minuten)</label><input id="s_dnsint" type="number" min="1" max="30" value="2"></div>
+    </div>
+  </div>
+  <div class="row"><button id="btnSave" class="sec">Jetzt speichern</button><span class="small" id="saveInfo"></span></div>
+  <p class="small">Gespeichert wird automatisch bei jeder Änderung in <code id="envPath">.netcuptool/.env</code>.</p>
+</section>
+
+<!-- 2 Zonendatei -->
+<section class="tab" id="tab-zone">
+  <h2>Zonendatei einpflegen</h2>
+  <div class="panel">
+    <label for="zoneText">BIND-Zonendatei (einfügen)</label>
+    <textarea id="zoneText" spellcheck="false" placeholder="$ORIGIN beispiel.de.&#10;@ IN A 192.0.2.1&#10;www IN CNAME @&#10;@ IN MX 10 mail"></textarea>
+    <div class="row"><button id="btnParse">Analysieren</button></div>
+  </div>
+  <div id="zoneResult" class="hidden">
+    <div class="panel">
+      <h3 style="margin-top:0">Gefunden: <span id="zoneCount"></span></h3>
+      <div id="zoneWarn" class="hint warn hidden"></div>
+      <div class="tw"><table><thead><tr><th>Host</th><th>Typ</th><th>TTL</th><th>Wert</th><th>Hinweis</th></tr></thead><tbody id="zoneRows"></tbody></table></div>
+      <div id="zoneSkipped" class="small"></div>
+    </div>
+    <div class="panel">
+      <h3 style="margin-top:0">Wie ins Record-Set übernehmen?</h3>
+      <label class="chk"><input type="radio" name="zmode" value="add" checked><span><b>Nur neue anlegen</b> – vorhandene Einträge bleiben unverändert.</span></label>
+      <label class="chk"><input type="radio" name="zmode" value="replace"><span><b>Vorhandene überschreiben</b> – für jede Kombination aus Name + Typ der Zonendatei werden vorhandene Einträge ersetzt (z. B. alle A-Records von „www“).</span></label>
+      <label class="chk"><input type="radio" name="zmode" value="all"><span><b>Zone komplett neu anlegen</b> – alle vorhandenen Einträge außer Systemeinträgen (NS) werden durch die Zonendatei ersetzt.</span></label>
+      <div class="hint warn" id="zoneModeWarn">Die Änderungen werden erst im Tab „Records“ per „Übertragen“ zu netcup geschrieben – dort siehst du vorher genau, was neu angelegt und gelöscht wird.</div>
+      <div class="row"><button id="btnMerge">In Records übernehmen</button><button id="btnMergeApply" class="sec">Übernehmen und sofort übertragen</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 Mail-Auth -->
+<section class="tab" id="tab-mail">
+  <h2>E-Mail-Authentifizierung: SPF · DKIM · DMARC · BIMI</h2>
+  <div class="hint" id="mailNeed">Es wird mit dem aktuellen Record-Set gearbeitet (Tab „Records“). Bitte oben „Records laden“ oder eine Zonendatei übernehmen.</div>
+  <p class="small">„Übernehmen“ ändert nur das Record-Set – mit „Übertragen“ (oben) wird es zu netcup geschrieben.</p>
+  <div class="cards" id="mailCards">
+    <div class="card"><h3>SPF <span id="spfChip" class="chip"></span></h3><div id="spfIssues"></div>
+      <label for="spf_mech">Mechanismen (ohne „all“, durch Leerzeichen getrennt)</label>
+      <textarea id="spf_mech" rows="2" spellcheck="false" style="min-height:60px"></textarea>
+      <label for="spf_all">Abschluss</label>
+      <select id="spf_all"><option value="-all">-all – Reject (strikt)</option><option value="~all">~all – Softfail</option><option value="?all">?all – Neutral</option><option value="">kein „all“</option></select>
+      <label>Ergebnis</label><code class="out" id="spfOut"></code><div id="spfBuild"></div>
+      <div class="row"><button class="sec" id="spfApply"></button></div></div>
+
+    <div class="card"><h3>DMARC <span id="dmarcChip" class="chip"></span></h3><div id="dmarcIssues"></div>
+      <label>Richtlinie schnell umstellen</label>
+      <div class="presets"><button class="sec small" data-p="none">Beobachten (none)</button><button class="sec small" data-p="quarantine">Quarantäne</button><button class="sec small" data-p="reject">Reject</button></div>
+      <div class="f2">
+        <div><label for="d_p">p – Richtlinie</label><select id="d_p"><option value="none">none</option><option value="quarantine">quarantine</option><option value="reject">reject</option></select></div>
+        <div><label for="d_sp">sp – Subdomains</label><select id="d_sp"><option value="">wie p</option><option value="none">none</option><option value="quarantine">quarantine</option><option value="reject">reject</option></select></div>
+        <div><label for="d_np">np – nicht existierende Subdomains</label><select id="d_np"><option value="">nicht setzen</option><option value="none">none</option><option value="quarantine">quarantine</option><option value="reject">reject</option></select></div>
+        <div><label for="d_t">t – Testmodus</label><select id="d_t"><option value="">nicht setzen</option><option value="y">y (Test)</option><option value="n">n (scharf)</option></select></div>
+        <div><label for="d_adkim">adkim</label><select id="d_adkim"><option value="">Standard (r)</option><option value="r">relaxed</option><option value="s">strict</option></select></div>
+        <div><label for="d_aspf">aspf</label><select id="d_aspf"><option value="">Standard (r)</option><option value="r">relaxed</option><option value="s">strict</option></select></div>
+      </div>
+      <label for="d_rua">rua – Aggregate-Berichte an (E-Mail, mehrere mit Komma)</label><input id="d_rua" spellcheck="false" placeholder="dmarc@beispiel.de">
+      <label for="d_ruf">ruf – Forensik-Berichte an (optional)</label><input id="d_ruf" spellcheck="false">
+      <div class="f2"><div><label for="d_fo">fo</label><input id="d_fo" spellcheck="false"></div><div><label for="d_pct">pct (veraltet)</label><input id="d_pct" inputmode="numeric"></div></div>
+      <label>Ergebnis</label><code class="out" id="dmarcOut"></code><div id="dmarcBuild"></div>
+      <div class="row"><button class="sec" id="dmarcApply"></button></div></div>
+
+    <div class="card"><h3>DKIM <span id="dkimChip" class="chip"></span></h3><div id="dkimIssues"></div>
+      <div id="dkimItems" class="small"></div>
+      <h3 style="font-size:.92rem;margin-top:12px">DKIM-Eintrag erstellen</h3>
+      <div class="f2">
+        <div><label for="k_sel">Selector</label><input id="k_sel" value="mail" spellcheck="false"></div>
+        <div><label for="k_type">Schlüsselart</label><select id="k_type"><option value="rsa2048">RSA 2048 (Standard)</option><option value="rsa4096">RSA 4096</option><option value="ed25519">Ed25519 (nicht überall unterstützt)</option></select></div>
+      </div>
+      <div class="row"><button class="sec small" id="k_gen">Neues Schlüsselpaar erzeugen</button><button class="sec small hidden" id="k_dl">Private Key herunterladen</button></div>
+      <div class="small" id="k_info"></div>
+      <label for="k_pub">Öffentlicher Schlüssel (Base64 oder PEM) – vom Mailserver/Provider einfügen oder erzeugen</label>
+      <textarea id="k_pub" rows="3" spellcheck="false" style="min-height:70px"></textarea>
+      <label class="chk"><input type="checkbox" id="k_test"><span>Testmodus (t=y)</span></label>
+      <label>Ergebnis</label><code class="out" id="dkimOut"></code><div id="dkimBuild"></div>
+      <div class="row"><button class="sec" id="dkimApply">Als neuen Eintrag hinzufügen</button></div></div>
+
+    <div class="card"><h3>BIMI <span id="bimiChip" class="chip"></span></h3><div id="bimiIssues"></div><div id="bimiInfo" class="small"></div>
+      <div id="bimiForm"><div id="bimiBlock"></div>
+        <p class="small">BIMI zeigt Ihr Logo im Postfach. Das Logo muss als SVG Tiny PS per HTTPS erreichbar sein; Gmail verlangt zusätzlich ein Zertifikat (VMC/CMC), Yahoo/AOL/Fastmail nicht; Outlook zeigt BIMI nicht an.</p>
+        <label for="b_l">l – Logo-URL (https, SVG Tiny PS)</label><input id="b_l" spellcheck="false" placeholder="https://beispiel.de/bimi/logo.svg">
+        <label for="b_a">a – Zertifikat-URL (VMC/CMC, .pem, optional)</label><input id="b_a" spellcheck="false">
+        <label for="b_sel">Selector</label><input id="b_sel" value="default" spellcheck="false">
+        <label>Ergebnis</label><code class="out" id="bimiOut"></code><div id="bimiBuild"></div>
+        <div class="row"><button class="sec" id="bimiApply"></button></div></div></div>
+  </div>
+</section>
+
+<!-- 4 CAA -->
+<section class="tab" id="tab-caa">
+  <h2>CAA-Einträge verwalten</h2>
+  <div class="hint">CAA legt fest, welche Zertifizierungsstellen Zertifikate für die Domain ausstellen dürfen. Es sind beliebig viele Einträge möglich (mehrere CAs, issuewild, iodef, auch für Subdomains).
+    Der Editor arbeitet mit dem aktuellen Record-Set.</div>
+  <div id="caaIssues"></div>
+  <div class="panel">
+    <h3 style="margin-top:0">Vorlagen</h3>
+    <div class="presets">
+      <button class="sec small" data-t="ca">Nur die gewählte CA (Domain + Wildcard)</button>
+      <button class="sec small" data-t="account">CA + nur dieses ACME-Konto (DNS-01)</button>
+      <button class="sec small" data-t="no_wildcard">CA, aber keine Wildcards</button>
+      <button class="sec small" data-t="deny_all">Niemand darf ausstellen</button>
+      <button class="sec small" data-t="iodef">+ iodef (E-Mail aus Einstellungen)</button>
+    </div>
+    <div class="small" id="caaTplInfo"></div>
+    <div id="caaRows"></div>
+    <div class="row"><button class="sec small" id="caaAdd">＋ Zeile</button>
+      <button class="sec small" id="caaReload">Aus Records neu einlesen</button></div>
+  </div>
+  <div class="row"><button id="caaApply">In Records übernehmen (ersetzt alle CAA-Einträge)</button></div>
+  <p class="small">Tipp: Beim Tool-Konto kann nur dieses ACME-Konto ausstellen (accounturi). Das Konto entsteht beim ersten Zertifikat (Tab 5).</p>
+</section>
+
+<!-- 5 Zertifikate -->
+<section class="tab" id="tab-certs">
+  <h2>Zertifikate (ACME DNS-01)</h2>
+  <div class="panel">
+    <p class="small">Das Tool legt <code>_acme-challenge</code>-TXT-Einträge über die netcup-API an, wartet auf die Nameserver, lässt validieren und entfernt sie wieder.
+      CA und Konto stellst du in „Einstellungen“ ein. <span id="certCa"></span></p>
+    <label class="chk"><input type="checkbox" id="cert_apex" checked><span>Domain <b id="nmApex">beispiel.de</b></span></label>
+    <label class="chk"><input type="checkbox" id="cert_wc" checked><span>Wildcard <b id="nmWild">*.beispiel.de</b></span></label>
+    <label for="cert_extra">Weitere Namen (optional, Komma-getrennt: www.beispiel.de, *.sub.beispiel.de)</label><input id="cert_extra" spellcheck="false">
+    <div class="row"><button id="btnCert">Zertifikat anfordern</button></div>
+    <pre class="log hidden" id="certLog"></pre>
+  </div>
+  <h3>Ausgestellte Zertifikate</h3>
+  <div id="certList"></div><p class="small" id="certNone"></p>
+  <div class="row"><button class="sec small" id="btnCertList">Liste aktualisieren</button></div>
+</section>
+
+<!-- 6 Records -->
+<section class="tab" id="tab-records">
+  <h2>Records laden und bearbeiten</h2>
+  <div class="panel">
+    <div class="row" style="margin-top:0"><button id="rLoad" class="blue">Records von netcup laden</button>
+      <button id="rAdd" class="sec">＋ Eintrag</button><button id="rVerify" class="sec">Prüfen</button>
+      <button id="rApply">Übertragen</button><span class="small" id="rInfo"></span></div>
+    <div class="row"><input id="rFilter" placeholder="Filter (Host, Typ, Wert)" style="max-width:340px"><span class="small" id="rCounts"></span></div>
+    <div class="hint small">Alle Änderungen (hier, aus der Zonendatei, Mail-Auth, CAA) landen in diesem Record-Set. Erst „Übertragen“ schreibt zu netcup – nur die Unterschiede zum geladenen Stand, atomar.</div>
+  </div>
+  <div class="rhead"><div>Host</div><div>Typ</div><div>TTL</div><div>Wert</div><div>Status</div><div></div></div>
+  <div id="rRows"></div>
+  <p class="small" id="rEmpty">Noch keine Einträge – „Records von netcup laden“ oder im Tab „Zonendatei“ importieren.</p>
+  <div id="rDeleted" class="hidden"><h3>Werden gelöscht bzw. ersetzt</h3><div id="rDelRows"></div></div>
+</section>
+
+<!-- 7 Zone erzeugen -->
+<section class="tab" id="tab-export">
+  <h2>Zonendatei erzeugen</h2>
+  <div class="panel">
+    <p class="small">Erzeugt aus dem aktuellen Record-Set (nach „Records laden“ der Stand bei netcup) eine BIND-Zonendatei – z. B. als Backup oder zum Umzug.</p>
+    <label class="chk"><input type="checkbox" id="x_soa" checked><span>SOA-Platzhalter mit ausgeben</span></label>
+    <div class="row"><button id="x_gen">Zonendatei erzeugen</button><button id="x_load" class="sec">Erst frisch von netcup laden</button>
+      <button id="x_copy" class="sec hidden">Kopieren</button><button id="x_dl" class="sec hidden">Herunterladen</button></div>
+    <textarea id="x_text" readonly spellcheck="false" style="min-height:300px;margin-top:10px"></textarea>
+  </div>
+</section>
+
+<!-- 8 Logs -->
+<section class="tab" id="tab-logs">
+  <h2>Logs &amp; Aufgaben</h2>
+  <div class="panel"><h3 style="margin-top:0">Aufgaben</h3><div id="taskList" class="small"></div></div>
+  <div class="panel">
+    <div class="row" style="margin-top:0"><select id="lvl" style="max-width:180px"><option value="">Alle Meldungen</option><option value="warn">Warnungen + Fehler</option><option value="error">Nur Fehler</option></select>
+      <input id="lgFilter" placeholder="Suchen" style="max-width:240px"><label class="chk" style="margin:0"><input type="checkbox" id="lgFollow" checked><span>Mitlaufen</span></label>
+      <button class="sec small" id="lgCopy">Kopieren</button><button class="sec small" id="lgClear">Leeren</button></div>
+    <div id="lgBox" style="max-height:60vh;overflow:auto;margin-top:8px"></div>
+  </div>
+</section>
+
+</main>
+<div id="toast" role="status"></div>
+<script src="/static/core.js"></script>
+<script src="/static/settings.js"></script>
+<script src="/static/records.js"></script>
+<script src="/static/zone.js"></script>
+<script src="/static/mail.js"></script>
+<script src="/static/caa.js"></script>
+<script src="/static/certs.js"></script>
+<script src="/static/export.js"></script>
+<script src="/static/logs.js"></script>
+<script>NT.start();</script>
+</body>
+</html>
