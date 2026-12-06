@@ -34,14 +34,21 @@
       flags.value = String(r.flags); tag.value = r.tag;
       const upd = () => { r.host = host.value; r.flags = flags.value; r.tag = tag.value; r.value = value.value; dirty = true; check(); };
       [host, flags, tag, value].forEach(x => { x.addEventListener('input', upd); x.addEventListener('change', upd); });
+      const tagInfo = el('div', {class: 'small', style: 'grid-column:1/-1;color:var(--muted)'});
+      const showTag = () => { tagInfo.textContent = NT.wikiShort('caa_' + tag.value); };
+      tag.addEventListener('change', showTag); showTag();
+      const tagHelp = () => NT.help('caa_' + tag.value);
+      const tagLabel = el('label', {}, 'Tag ', NT.help('caa_' + r.tag));
+      tag.addEventListener('change', () => { tagLabel.lastChild.replaceWith(tagHelp()); });
       return el('div', {class: 'rrow', style: 'grid-template-columns:1fr 1fr;'},
-        el('div', {}, el('label', {}, 'Host'), host), el('div', {}, el('label', {}, 'Flag'), flags),
-        el('div', {}, el('label', {}, 'Tag'), tag), el('div', {style: 'grid-column:1/-1'}, el('label', {}, 'Wert'), value),
+        el('div', {}, el('label', {}, 'Host'), host), el('div', {}, el('label', {}, 'Flag ', NT.help('caa_flag')), flags),
+        el('div', {}, tagLabel, tag), el('div', {style: 'grid-column:1/-1'}, el('label', {}, 'Wert ', NT.help('caa_accounturi')), value), tagInfo,
         el('div', {class: 'rerr small st-err', style: 'grid-column:1/-1'}, ''),
         el('div', {class: 'f-act'}, el('button', {class: 'sec small', onclick: () => { rows.splice(i, 1); dirty = true; build(); check(); }}, '✕ Zeile entfernen')));
     }));
   }
 
+  NT.on('apichanged', () => { rows = []; dirty = false; });
   NT.on('tab:caa', NT.guard(async () => { if (!dirty) await fromRecords(); else check(); }));
   NT.on('refreshed', () => { if (NT.tab === 'caa' && !dirty) NT.guard(fromRecords)(); });
   $('caaReload').addEventListener('click', NT.guard(fromRecords));

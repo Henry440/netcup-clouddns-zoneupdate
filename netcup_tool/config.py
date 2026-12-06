@@ -44,6 +44,9 @@ DATA_DIR = Path(os.environ.get("NETCUPTOOL_HOME") or (Path(__file__).resolve().p
 ENV_FILE = DATA_DIR / ".env"
 
 
+DOMAINS_FILE = DATA_DIR / "domains.json"
+
+
 APP = {"first_run": False}
 
 
@@ -62,12 +65,13 @@ SECRETS = ("apikey", "apipassword")
 
 
 SETTINGS_DEFAULTS = {
-    "api": "cloud", "domain": "", "timeout": str(DEFAULT_TIMEOUT), "default_ttl": str(DEFAULT_TTL),
-    "insecure": "0", "customer": "",
+    "domain": "", "timeout": str(DEFAULT_TIMEOUT), "default_ttl": str(DEFAULT_TTL),
+    "insecure": "0",
     "acme_email": "", "acme_ca": "letsencrypt", "acme_directory": "", "key_type": "ec256",
     "acme_ttl": "300", "dns_check": "auto", "dns_wait": "900", "dns_interval": "2",
-    "save_key": "0", "apikey": "", "apipassword": "",
+    "save_key": "0",
 }
+LEGACY_ENV_KEYS = ("api", "customer", "apikey", "apipassword")   # früher in der .env, jetzt je Domain in domains.json
 
 
 ENV_PREFIX = "NCTOOL_"
@@ -76,6 +80,7 @@ ENV_PREFIX = "NCTOOL_"
 README_TEXT = """Datenordner des netcup Zonen-Import-Tools
 ==========================================
 .env                         Einstellungen (ohne API-Key, solange „Key in .env speichern“ aus ist)
+domains.json                 Domains mit API-Art und Kundennummer (Schlüssel nur, wenn „Key speichern“ an ist)
 acme/<CA>/account.key        ACME-Konto-Schlüssel (geheim!)  +  account.json (Konto-URL)
 certs/<domain>/<Zeitstempel>/  privkey.pem (geheim!), cert.pem, chain.pem, fullchain.pem, meta.json
 certs/<domain>/latest.txt    Zeitstempel der neuesten Ausstellung
@@ -136,10 +141,8 @@ def write_private(path, data):
 
 def write_env(s):
     lines = ["# netcup Zonen-Import – Einstellungen (wird vom Tool geschrieben, manuelles Editieren ist möglich)",
-             "# Der API-Key steht hier nur, wenn NCTOOL_SAVE_KEY=1 gesetzt ist (Klartext!)."]
+             "# Zugangsdaten je Domain stehen in domains.json (API-Key nur bei NCTOOL_SAVE_KEY=1)."]
     for k in SETTINGS_DEFAULTS:
-        if k in SECRETS and s.get("save_key") != "1":
-            continue
         lines.append(f"{ENV_PREFIX}{k.upper()}={_env_quote(str(s.get(k, '')))}")
     write_private(ENV_FILE, "\n".join(lines) + "\n")
 
@@ -187,10 +190,6 @@ def acme_settings(d):
 
 def validate_settings(d):
     out = acme_settings(d)
-    api = str(d.get("api") or "cloud")
-    if api not in ("cloud", "legacy"):
-        raise UserError(f"Unbekannte API '{api}'.")
-    out["api"] = api
     dom = str(d.get("domain") or "").strip().lower().rstrip(".")
     if dom and not DOMAIN_RE.match(dom):
         raise UserError(f"'{dom}' ist keine gültige Domain.")
@@ -198,14 +197,75 @@ def validate_settings(d):
     out["timeout"] = str(_int(d.get("timeout") or DEFAULT_TIMEOUT, 5, 600, "Der Timeout"))
     out["default_ttl"] = str(_int(d.get("default_ttl") or DEFAULT_TTL, 1, 2147483647, "Die Standard-TTL"))
     out["insecure"] = "1" if d.get("insecure") in (True, "1", 1, "true") else "0"
+    out["save_key"] = "1" if d.get("save_key") in (True, "1", 1, "true") else "0"
+    return out
+
+
+# ---------------- Domains (je Domain eigene API und eigener Zugang) ----------------
+
+def validate_profile(d, save_key):
+    dom = str(d.get("domain") or "").strip().lower().rstrip(".")
+    if not DOMAIN_RE.match(dom):
+        raise UserError(f"'{dom}' ist keine gültige Domain.")
+    api = str(d.get("api") or "cloud")
+    if api not in ("cloud", "legacy"):
+        raise UserError(f"Unbekannte API '{api}'.")
     cust = str(d.get("customer") or "").strip()
     if cust and not cust.isdigit():
         raise UserError("Die Kundennummer darf nur aus Ziffern bestehen.")
-    out["customer"] = cust
-    out["save_key"] = "1" if d.get("save_key") in (True, "1", 1, "true") else "0"
-    for k in SECRETS:
-        out[k] = str(d.get(k) or "") if out["save_key"] == "1" else ""
+    p = {"domain": dom, "api": api, "customer": cust}
+    if save_key:
+        p["apikey"] = str(d.get("apikey") or "")
+        p["apipassword"] = str(d.get("apipassword") or "")
+    return p
+
+
+def read_domains():
+    """{domain: Profil}. Schlüssel sind nur enthalten, wenn sie gespeichert wurden."""
+    try:
+        data = json.loads(DOMAINS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for p in data.get("domains", []) if isinstance(data, dict) else []:
+        if isinstance(p, dict) and DOMAIN_RE.match(str(p.get("domain", ""))):
+            out[p["domain"]] = {k: str(p.get(k, "")) for k in ("domain", "api", "customer", "apikey", "apipassword") if k in p}
     return out
+
+
+def write_domains(doms, save_key):
+    items = []
+    for dom in sorted(doms):
+        p = dict(doms[dom])
+        if not save_key:
+            p.pop("apikey", None)
+            p.pop("apipassword", None)
+        items.append(p)
+    write_private(DOMAINS_FILE, json.dumps({"domains": items}, indent=2, ensure_ascii=False))
+
+
+def migrate_legacy_env():
+    """Frühere Versionen speicherten API/Kundennummer/Key für genau eine Domain in der .env."""
+    if DOMAINS_FILE.exists():
+        return
+    raw = {}
+    try:
+        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                k, v = line.split("=", 1)
+                k = k.strip()
+                if k.startswith(ENV_PREFIX):
+                    raw[k[len(ENV_PREFIX):].lower()] = _env_unquote(v)
+    except OSError:
+        return
+    dom = raw.get("domain", "")
+    if DOMAIN_RE.match(dom):
+        keep = raw.get("save_key") == "1"
+        try:
+            write_domains({dom: validate_profile({"domain": dom, "api": raw.get("api"), "customer": raw.get("customer"),
+                                                   "apikey": raw.get("apikey"), "apipassword": raw.get("apipassword")}, keep)}, keep)
+        except UserError:
+            pass
 
 
 def ca_info(s):

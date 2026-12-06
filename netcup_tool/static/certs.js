@@ -63,12 +63,50 @@
       if (d.state === 'error') { NT.toast(d.error || 'Zertifikatsanforderung fehlgeschlagen.', 'err'); return; }
     }
   }
+  /* ---- Namen aus den geladenen Records (Stand bei netcup) ---- */
+  const picked = new Set();
+  const certHosts = () => {
+    const dom = $('domain').value.trim().toLowerCase(), seen = new Map();
+    NT.base.filter(r => ['A', 'AAAA', 'CNAME'].includes(r.type)).forEach(r => {
+      const h = String(r.hostname);
+      if (h === '@' || h.split('.').some(l => l.startsWith('_'))) return;
+      const fq = NT.fqdn(h);
+      if (!seen.has(fq)) seen.set(fq, {fq: fq, types: new Set(), target: r.rdata});
+      seen.get(fq).types.add(r.type);
+    });
+    return [...seen.values()].sort((a, b) => a.fq.localeCompare(b.fq, 'de', {numeric: true}));
+  };
+  const wildcardCovers = fq => $('cert_wc').checked && fq.split('.').length === $('domain').value.trim().split('.').length + 1 && !fq.startsWith('*.');
+  function renderHosts() {
+    $('certNoRec').classList.toggle('hidden', NT.loaded || NT.base.length > 0);
+    const list = NT.base.length ? certHosts() : [];
+    $('certHostBox').classList.toggle('hidden', !list.length);
+    $('certHosts').replaceChildren(...list.map(h => {
+      const cb = el('input', {type: 'checkbox'}); cb.checked = picked.has(h.fq);
+      cb.addEventListener('change', () => { cb.checked ? picked.add(h.fq) : picked.delete(h.fq); });
+      return el('label', {class: 'chk', style: 'margin:0 14px 0 0', title: [...h.types].join('/') + ' → ' + h.target},
+        cb, el('span', {}, h.fq, ' ', el('span', {class: 'small'}, '(' + [...h.types].join('/') + (wildcardCovers(h.fq) ? ', schon durch Wildcard abgedeckt' : '') + ')')));
+    }));
+  }
+  NT.on('loaded', renderHosts); NT.on('tab:certs', renderHosts); NT.on('apichanged', () => { picked.clear(); renderHosts(); });
+  $('cert_wc').addEventListener('change', renderHosts);
+  $('certLoadRec').addEventListener('click', NT.guard(async () => { await NT.loadRecords({quiet: true}); renderHosts(); }));
+  /* Aus dem Records-Tab: „🔒 Zertifikat“ am Eintrag */
+  NT.certFor = fq => {
+    const dom = $('domain').value.trim().toLowerCase();
+    if (fq === dom) $('cert_apex').checked = true;
+    else if (fq === '*.' + dom) $('cert_wc').checked = true;
+    else picked.add(fq);
+    NT.showTab('certs'); renderHosts();
+    NT.toast(`${fq} ist für das Zertifikat vorgemerkt – unten „Zertifikat anfordern“.`, 'ok');
+  };
+
   $('btnCert').addEventListener('click', NT.guard(async () => {
     if (running) return;
     running = true; $('btnCert').disabled = true;
     const log = $('certLog'); log.classList.remove('hidden'); log.textContent = '';
     try {
-      const d = await NT.api('cert_start', {apex: $('cert_apex').checked, wildcard: $('cert_wc').checked, extra: $('cert_extra').value, acme: NT.acmeSettings()});
+      const d = await NT.api('cert_start', {apex: $('cert_apex').checked, wildcard: $('cert_wc').checked, extra: [$('cert_extra').value, ...picked].join(','), acme: NT.acmeSettings()});
       await poll(d.job);
     } catch (e) { log.textContent = '✗ ' + e.message; throw e; }
     finally {

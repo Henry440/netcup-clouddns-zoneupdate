@@ -2,11 +2,12 @@
 import base64
 import time
 
-from . import acme, caa, mailauth
+from . import acme, caa, mailauth, mailcheck
 from .backends import apply_changes, opened
 from .common import clean_domain, domain_hint
 from .config import (APP, ACME_CAS, DATA_DIR, DEFAULT_TTL, SUPPORTED, acme_settings, ca_info, ensure_dirs,
-                     read_account, read_env, validate_settings, write_env)
+                     migrate_legacy_env, read_account, read_domains, read_env, validate_profile, validate_settings,
+                     write_domains, write_env)
 from .crypto import gen_key, have_openssl, openssl
 from .errors import UserError
 from .records import (check_record, diff_sets, key_of, merge_zone, normalize_record, plan_changes)
@@ -16,18 +17,46 @@ from .zonefile import export_zone, parse_zone, txt_rdata
 
 # ---------------- Einstellungen ----------------
 
+def domain_list(save_key):
+    return [{"domain": p["domain"], "api": p.get("api", "cloud"), "customer": p.get("customer", ""),
+             "apikey": p.get("apikey", "") if save_key else "", "apipassword": p.get("apipassword", "") if save_key else "",
+             "has_key": bool(p.get("apikey"))} for p in read_domains().values()]
+
+
 def api_settings_get(payload):
-    return {"settings": read_env(), "first_run": APP["first_run"], "dir": str(DATA_DIR),
+    migrate_legacy_env()
+    env = read_env()
+    return {"settings": env, "domains": domain_list(env["save_key"] == "1"), "first_run": APP["first_run"], "dir": str(DATA_DIR),
             "openssl": have_openssl(), "cas": {k: v[0] for k, v in ACME_CAS.items()},
             "supported": sorted(SUPPORTED)}
 
 
 def api_settings_save(payload):
     new = validate_settings(payload.get("settings") or {})
+    keep = new["save_key"] == "1"
+    prof = payload.get("profile")
     ensure_dirs()
+    doms = read_domains()
+    if prof and str(prof.get("domain") or "").strip():
+        p = validate_profile(prof, keep)
+        old = doms.get(p["domain"], {})
+        if keep and not p.get("apikey") and old.get("apikey"):  # leeres Feld überschreibt keinen gespeicherten Key
+            p["apikey"], p["apipassword"] = old["apikey"], p.get("apipassword") or old.get("apipassword", "")
+        doms[p["domain"]] = p
+    write_domains(doms, keep)   # ohne „Key speichern“ werden vorhandene Schlüssel entfernt
     write_env(new)
     APP["first_run"] = False
     return {"saved": True, "dir": str(DATA_DIR)}
+
+
+def api_domain_delete(payload):
+    dom = clean_domain(payload)
+    doms = read_domains()
+    if dom not in doms:
+        raise UserError(f"{dom} ist nicht in der Domainliste.")
+    del doms[dom]
+    write_domains(doms, read_env()["save_key"] == "1")
+    return {"domains": domain_list(read_env()["save_key"] == "1")}
 
 
 def api_acme_info(payload):
@@ -284,6 +313,7 @@ def api_log_clear(payload):
 # Route -> (Handler, Aufgabenname oder None = still)
 ROUTES = {
     "/api/settings_get": (api_settings_get, None), "/api/settings_save": (api_settings_save, "Einstellungen speichern"),
+    "/api/domain_delete": (api_domain_delete, "Domain entfernen"),
     "/api/acme_info": (api_acme_info, None), "/api/test_connection": (api_test_connection, "Verbindung testen"),
     "/api/records_load": (api_records_load, "Records laden"), "/api/records_check": (api_records_check, None),
     "/api/records_diff": (api_records_diff, None), "/api/records_apply": (api_records_apply, "Änderungen übertragen"),
@@ -296,5 +326,6 @@ ROUTES = {
     "/api/caa_template": (api_caa_template, None),
     "/api/cert_start": (acme.api_cert_start, None), "/api/cert_status": (acme.api_cert_status, None),
     "/api/cert_list": (acme.api_cert_list, None), "/api/cert_export": (acme.api_cert_export, "Zertifikat exportieren"),
+    "/api/mail_tls": (mailcheck.api_mail_tls, "Mailserver prüfen"),
     "/api/logs": (api_logs, None), "/api/log_clear": (api_log_clear, None),
 }

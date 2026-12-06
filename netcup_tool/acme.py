@@ -171,7 +171,7 @@ def dns_txt(ip, name, timeout=5):
 
 
 def doh(name, qtype):
-    code = {"NS": 2, "A": 1}[qtype]
+    code = {"NS": 2, "A": 1, "MX": 15}[qtype]
     for base in ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"):
         try:
             req = urllib.request.Request(f"{base}?name={urllib.parse.quote(name)}&type={qtype}",
