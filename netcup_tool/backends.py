@@ -36,6 +36,15 @@ def apply_changes(be, creates, deletes):
 
     Mit Löschungen läuft alles in einem atomaren Schritt (bei Ablehnung bleibt die Zone unverändert),
     nur-Anlegen versucht erst alles zusammen und dann einzeln, um den Übeltäter zu finden."""
+    # Sicherheitsnetz: SOA/NS werden unter keinen Umständen angelegt, geändert oder gelöscht
+    keep = [i for i, r in enumerate(creates) if r["type"] not in ("SOA", "NS")]
+    if len(keep) != len(creates) or any(e["type"] in ("SOA", "NS") or e.get("immutable") for e in deletes):
+        deletes = [e for e in deletes if e["type"] not in ("SOA", "NS") and not e.get("immutable")]
+        sub, res = apply_changes(be, [creates[i] for i in keep], deletes)
+        out = [{"status": "same", "message": "Systemeintrag – wird nie übertragen"} for _ in creates]
+        for i, r in zip(keep, res):
+            out[i] = r
+        return out, sub
     results = [None] * len(creates)
     if not creates and not deletes:
         return results, "Nichts zu tun – die Zone entspricht bereits dem gewünschten Stand."

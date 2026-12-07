@@ -135,6 +135,13 @@ def mk(r, n=0):
 # Soll/Ist-Vergleich
 # --------------------------------------------------------------------------
 
+SYSTEM_TYPES = ("SOA", "NS")   # verwaltet netcup selbst: nie bearbeiten, nie übertragen, nie löschen
+
+
+def is_system(r):
+    return bool(r.get("immutable")) or r.get("type") in SYSTEM_TYPES
+
+
 def key_of(r, ttl_matters=True):
     """Vergleichsschlüssel eines Eintrags (Felder hostname|name, type, rdata, ttl)."""
     k = rec_key(r.get("hostname", r.get("name", "@")), r["type"], r["rdata"])
@@ -174,8 +181,9 @@ def diff_message(r, leftover_refs):
 def plan_changes(desired, base, ttl_matters=True):
     """Anzeige-Vergleich: Soll (desired) gegen den beim Laden gesicherten Stand (base)."""
     states, leftover = diff_sets(desired, base, ttl_matters)
+    states = ["same" if is_system(r) else s for r, s in zip(desired, states)]   # Systemeinträge sind nie „neu“
     gone = [base[j] for j in leftover]
-    deletes = [e for e in gone if not e.get("immutable")]
+    deletes = [e for e in gone if not is_system(e)]
     items = []
     for r, st in zip(desired, states):
         items.append({"state": st, "message": "Unverändert" if st == "same" else diff_message(r, gone)})
@@ -187,13 +195,14 @@ def plan_changes(desired, base, ttl_matters=True):
 def merge_zone(desired, imported, mode):
     """Zonendatei-Einträge ins Record-Set übernehmen.
     add: nur fehlende ergänzen · replace: Namen+Typ der Zonendatei ersetzen · all: alles außer Systemeinträgen ersetzen."""
+    imported = [r for r in imported if not is_system(r)]   # SOA/NS aus Zonendateien nie übernehmen
     if mode == "all":
-        out = [r for r in desired if r.get("immutable")]
+        out = [r for r in desired if is_system(r)]
         keep = {key_of(r, False) for r in out}
         return out + [r for r in imported if key_of(r, False) not in keep]
     if mode == "replace":
         groups = {(r["hostname"].lower(), r["type"]) for r in imported}
-        out = [r for r in desired if r.get("immutable") or (r["hostname"].lower(), r["type"]) not in groups]
+        out = [r for r in desired if is_system(r) or (r["hostname"].lower(), r["type"]) not in groups]
         return out + list(imported)
     have = {key_of(r, False) for r in desired}
     return list(desired) + [r for r in imported if key_of(r, False) not in have]

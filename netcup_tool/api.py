@@ -10,7 +10,7 @@ from .config import (APP, ACME_CAS, DATA_DIR, DEFAULT_TTL, SUPPORTED, acme_setti
                      write_domains, write_env)
 from .crypto import gen_key, have_openssl, openssl
 from .errors import UserError
-from .records import (check_record, diff_sets, key_of, merge_zone, normalize_record, plan_changes)
+from .records import (check_record, diff_sets, is_system, key_of, merge_zone, normalize_record, plan_changes)
 from .tasks import LOG, TASKS
 from .zonefile import export_zone, parse_zone, txt_rdata
 
@@ -84,7 +84,7 @@ def ttl_matters(payload):
 
 def rec_out(e, domain):
     n = normalize_record({"hostname": e["name"], "type": e["type"], "ttl": e["ttl"], "rdata": e["rdata"]}, domain)
-    n["immutable"] = bool(e.get("immutable"))
+    n["immutable"] = is_system(e)
     return n
 
 
@@ -93,10 +93,10 @@ def get_rows(payload, field="records", strict=True):
     out = []
     for r in payload.get(field) or []:
         n = normalize_record(r, domain)
-        err = check_record(n)
+        n["immutable"] = is_system(r)
+        err = None if n["immutable"] else check_record(n)   # Systemeinträge (SOA/NS) werden nie geprüft oder übertragen
         if err and strict:
             raise UserError(f"Eintrag '{n['hostname']}' ({n['type']}): {err}.")
-        n["immutable"] = bool(r.get("immutable"))
         out.append(n)
     return out
 
@@ -126,14 +126,14 @@ def api_records_check(payload):
     out = []
     for r in payload.get("records") or []:
         n = normalize_record(r, domain)
-        out.append({**n, "error": check_record(n)})
+        out.append({**n, "error": "" if is_system(r) else check_record(n), "immutable": is_system(r)})
     return {"records": out}
 
 
 def api_records_diff(payload):
     desired = get_rows(payload, strict=False)
     base = get_rows(payload, "base", strict=False)
-    valid = [(i, r) for i, r in enumerate(desired) if not check_record(r)]
+    valid = [(i, r) for i, r in enumerate(desired) if r["immutable"] or not check_record(r)]
     plan = plan_changes([r for _, r in valid], base, ttl_matters(payload))
     items = [{"state": "invalid", "message": ""} for _ in desired]
     for (i, _), it in zip(valid, plan["items"]):
@@ -144,14 +144,17 @@ def api_records_diff(payload):
 
 def api_records_apply(payload):
     domain = clean_domain(payload)
-    desired = get_rows(payload)
-    base = get_rows(payload, "base", strict=False)
+    all_desired = get_rows(payload)
+    uidx = [i for i, r in enumerate(all_desired) if not is_system(r)]          # SOA/NS werden nie übertragen
+    desired = [all_desired[i] for i in uidx]
+    base = [b for b in get_rows(payload, "base", strict=False) if not is_system(b)]
     tm = ttl_matters(payload)
     be = opened(payload)
     try:
-        fresh, info = be.load()           # immer frisch laden: nur löschen, was der Benutzer entfernt hat
+        fresh_all, info = be.load()       # immer frisch laden: nur löschen, was der Benutzer entfernt hat
+        fresh = [e for e in fresh_all if not is_system(e)]
         _, left = diff_sets(desired, base, tm)
-        gone = [base[j] for j in left if not base[j].get("immutable")]
+        gone = [base[j] for j in left]
         pool = {}
         for j, e in enumerate(fresh):
             pool.setdefault(key_of(e, tm), []).append(j)
@@ -160,21 +163,23 @@ def api_records_apply(payload):
             lst = pool.get(key_of(g, tm))
             if lst:
                 j = lst.pop(0)
-                if not fresh[j].get("immutable"):
-                    deletes.append(fresh[j])
-                    used.add(j)
+                deletes.append(fresh[j])
+                used.add(j)
         states, _ = diff_sets(desired, [e for j, e in enumerate(fresh) if j not in used], tm)
         idx = [i for i, s in enumerate(states) if s == "new"]
-        LOG.info("netcup", f"{domain}: {len(idx)} anlegen, {len(deletes)} löschen")
+        LOG.info("netcup", f"{domain}: {len(idx)} anlegen, {len(deletes)} löschen (SOA/NS bleiben unangetastet)")
         results, msg = apply_changes(be, [desired[i] for i in idx], deletes)
     finally:
         be.close()
-    out = [{"status": "same", "message": "Unverändert"} for _ in desired]
+    out = [{"status": "same", "message": "Unverändert"} for _ in all_desired]
+    for i in range(len(all_desired)):
+        if i not in uidx:
+            out[i] = {"status": "same", "message": "Systemeintrag – wird nie übertragen"}
     for i, r in zip(idx, results):
-        out[i] = r
+        out[uidx[i]] = r
     try:   # eigene Änderungen nicht später als „Änderung bei netcup“ melden
-        gone = {id(e) for e in deletes}
-        known = [e for e in fresh if id(e) not in gone] + [
+        gone_ids = {id(e) for e in deletes}
+        known = [e for e in fresh_all if id(e) not in gone_ids] + [
             {"name": desired[i]["hostname"], "type": desired[i]["type"], "rdata": desired[i]["rdata"], "ttl": desired[i]["ttl"]}
             for i, r in zip(idx, results) if r and r["status"] == "ok"]
         state.observe(domain, known, tm)

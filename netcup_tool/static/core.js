@@ -69,7 +69,7 @@ const NT = {
   /* ---- Record-Set ---- */
   mkRow(rec, orig) {
     return {id: NT.uid++, hostname: rec.hostname, type: rec.type, ttl: rec.ttl, rdata: rec.rdata,
-            immutable: !!rec.immutable, orig: orig || null, error: '', state: '', message: '', verify: ''};
+            immutable: !!rec.immutable || rec.type === 'SOA' || rec.type === 'NS', orig: orig || null, error: '', state: '', message: '', verify: ''};
   },
   payloadRows(rows) {
     return (rows || NT.rows).map(r => ({hostname: r.hostname, type: r.type, ttl: r.ttl, rdata: r.rdata, immutable: r.immutable}));

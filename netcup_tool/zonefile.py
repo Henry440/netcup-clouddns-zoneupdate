@@ -153,8 +153,8 @@ def parse_zone(text, domain, default_ttl=DEFAULT_TTL):
                 raise Locked("SOA wird von netcup verwaltet")
             if rtype not in SUPPORTED:
                 raise Locked(f"Typ {rtype} wird von der netcup-API nicht unterstützt")
-            if rtype == "NS" and host == "@":
-                raise Locked("NS-Einträge der Hauptdomain verwaltet netcup selbst")
+            if rtype == "NS":
+                raise Locked("NS-Einträge verwaltet netcup selbst – werden nie übernommen")
             if ttl < 1:
                 raise ValueError("TTL muss mindestens 1 Sekunde betragen")
             if rtype == "A":

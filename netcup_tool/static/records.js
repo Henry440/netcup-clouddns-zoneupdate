@@ -1,7 +1,7 @@
 'use strict';
 /* Tab 6: Records laden, bearbeiten, übertragen, prüfen – unabhängig von einer Zonendatei */
 (function () {
-  const TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'NS', 'TLSA', 'DS', 'SSHFP', 'OPENPGPKEY', 'SMIMEA'];
+  const TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'TLSA', 'DS', 'SSHFP', 'OPENPGPKEY', 'SMIMEA'];
   const views = new WeakMap();
   const el = NT.el;
   NT.fqdn = host => {
@@ -70,7 +70,7 @@
   /* ---- Filter, Suche, Sortierung ---- */
   const view = {types: new Set(), q: '', sys: false, sort: '', dir: 1};
   const SYS_TYPES = new Set(['SOA', 'NS']);
-  const isSys = r => r.immutable || r.type === 'SOA';
+  const isSys = r => r.immutable || r.type === 'SOA' || r.type === 'NS';
   const globRe = t => new RegExp('^' + t.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
 
   function matches(r, terms) {
