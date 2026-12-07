@@ -2,7 +2,7 @@
 import base64
 import time
 
-from . import acme, caa, mailauth, mailcheck
+from . import acme, caa, mailauth, mailcheck, schedule, state
 from .backends import apply_changes, opened
 from .common import clean_domain, domain_hint
 from .config import (APP, ACME_CAS, DATA_DIR, DEFAULT_TTL, SUPPORTED, acme_settings, ca_info, ensure_dirs,
@@ -109,7 +109,16 @@ def api_records_load(payload):
     finally:
         be.close()
     recs = [rec_out(e, domain) for e in existing]
-    return {"records": recs, "info": f"{len(recs)} Einträge von netcup geladen ({info})."}
+    changes = ""
+    try:   # Änderungen zum letzten bekannten Stand erkennen und protokollieren
+        rep = state.observe(domain, existing, ttl_matters(payload))
+        if not rep["first"] and state.has_changes(rep):
+            changes = " Seit dem letzten Abruf geändert: " + state.report_changes(domain, rep, "Zone geladen") + "."
+        elif rep["first"]:
+            state.report_changes(domain, rep, "Zone geladen")
+    except OSError:
+        pass
+    return {"records": recs, "info": f"{len(recs)} Einträge von netcup geladen ({info}).{changes}"}
 
 
 def api_records_check(payload):
@@ -163,6 +172,14 @@ def api_records_apply(payload):
     out = [{"status": "same", "message": "Unverändert"} for _ in desired]
     for i, r in zip(idx, results):
         out[i] = r
+    try:   # eigene Änderungen nicht später als „Änderung bei netcup“ melden
+        gone = {id(e) for e in deletes}
+        known = [e for e in fresh if id(e) not in gone] + [
+            {"name": desired[i]["hostname"], "type": desired[i]["type"], "rdata": desired[i]["rdata"], "ttl": desired[i]["ttl"]}
+            for i, r in zip(idx, results) if r and r["status"] == "ok"]
+        state.observe(domain, known, tm)
+    except OSError:
+        pass
     return {"results": out, "info": msg, "created": len(idx), "deleted": len(deletes)}
 
 
@@ -327,5 +344,9 @@ ROUTES = {
     "/api/cert_start": (acme.api_cert_start, None), "/api/cert_status": (acme.api_cert_status, None),
     "/api/cert_list": (acme.api_cert_list, None), "/api/cert_export": (acme.api_cert_export, "Zertifikat exportieren"),
     "/api/mail_tls": (mailcheck.api_mail_tls, "Mailserver prüfen"),
+    "/api/sched_list": (schedule.api_sched_list, None), "/api/sched_save": (schedule.api_sched_save, None),
+    "/api/sched_delete": (schedule.api_sched_delete, None), "/api/sched_run": (schedule.api_sched_run, None),
+    "/api/sched_preview": (schedule.api_sched_preview, "Lebensdauer-Vorschau"), "/api/events_clear": (schedule.api_events_clear, None),
+    "/api/backup_list": (schedule.api_backup_list, None), "/api/backup_get": (schedule.api_backup_get, None),
     "/api/logs": (api_logs, None), "/api/log_clear": (api_log_clear, None),
 }

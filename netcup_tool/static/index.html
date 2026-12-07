@@ -26,8 +26,9 @@
     <button data-tab="records">6 Records</button>
     <button data-tab="export">7 Zone erzeugen</button>
     <button data-tab="mailtls">8 Mailserver</button>
-    <button data-tab="logs">9 Logs <span id="logBadge" class="badge hidden"></span></button>
-    <button data-tab="wiki">10 Wiki</button>
+    <button data-tab="tasks">9 Aufgaben</button>
+    <button data-tab="logs">10 Logs <span id="logBadge" class="badge hidden"></span></button>
+    <button data-tab="wiki">11 Wiki</button>
   </nav>
 </header>
 <main>
@@ -262,7 +263,76 @@
   </div>
 </section>
 
-<!-- 9 Logs -->
+<!-- 9 Aufgaben -->
+<section class="tab" id="tab-tasks">
+  <h2>Geplante Aufgaben <span data-wiki="sched"></span></h2>
+  <div id="scWarn" class="hint warn hidden"></div>
+  <div class="hint small">Aufgaben laufen im Hintergrund, <b>solange dieses Tool läuft</b> (Dauerbetrieb z. B. mit <code>python start.py 8080 --no-browser</code>). Sie nutzen die gespeicherten Zugangsdaten der Domain.
+    Nach einer Pause läuft eine überfällige Aufgabe einmal nach. Benachrichtigungen (Mail u. a.) folgen später – bis dahin stehen Ereignisse unten und im Tab „Logs“.</div>
+
+  <div id="scList"></div>
+
+  <div class="panel" id="scForm">
+    <h3 style="margin-top:0" id="scFormTitle">Neue Aufgabe</h3>
+    <div class="grid two">
+      <div><label for="sc_kind">Art</label><select id="sc_kind"></select></div>
+      <div><label for="sc_domain">Domain</label><select id="sc_domain"></select></div>
+      <div style="grid-column:1/-1"><label for="sc_name">Name (optional)</label><input id="sc_name" autocomplete="off" placeholder="z. B. Nächtliches Backup"></div>
+    </div>
+    <div class="hint small" id="sc_kindHint"></div>
+    <h4 style="margin:12px 0 4px">Zeitplan</h4>
+    <div class="row" style="margin-top:0">
+      <select id="sc_mode" style="max-width:200px"><option value="interval">Intervall</option><option value="daily">Täglich</option><option value="weekly">Wöchentlich</option></select>
+      <span id="sc_intBox" class="row" style="margin:0">alle <input id="sc_every" type="number" min="1" value="6" style="width:90px" inputmode="numeric">
+        <select id="sc_unit" style="max-width:130px"><option value="minutes">Minuten</option><option value="hours" selected>Stunden</option><option value="days">Tage</option></select></span>
+      <span id="sc_wdBox" class="hidden"><select id="sc_wday" style="max-width:110px"><option value="0">Montag</option><option value="1">Dienstag</option><option value="2">Mittwoch</option><option value="3">Donnerstag</option><option value="4">Freitag</option><option value="5">Samstag</option><option value="6">Sonntag</option></select></span>
+      <span id="sc_tBox" class="hidden">um <input id="sc_time" type="time" value="03:00" style="width:120px"></span>
+    </div>
+
+    <div class="kp" data-kinds="zone_load zone_backup healthcheck record_lifetime"><label class="chk"><input type="checkbox" id="sc_detect" checked>
+      <span>Änderungen seit dem letzten Abruf erkennen, loggen und als Ereignis melden <span data-wiki="changedetect"></span></span></label></div>
+
+    <div class="kp hidden" data-kinds="zone_backup"><h4 style="margin:12px 0 4px">Aufbewahrung <span data-wiki="retention"></span></h4>
+      <div class="grid two"><div><label for="sc_keepcount">Höchstens so viele Backups (0 = unbegrenzt)</label><input id="sc_keepcount" type="number" min="0" value="30"></div>
+        <div><label for="sc_keepdays">Höchstalter in Tagen (0 = unbegrenzt)</label><input id="sc_keepdays" type="number" min="0" value="90"></div></div>
+      <label class="chk"><input type="checkbox" id="sc_onlychange"><span>Nur sichern, wenn sich die Zone geändert hat</span></label>
+      <div class="small">Bei beiden Grenzen gilt: Was die Anzahl <i>oder</i> das Alter überschreitet, wird gelöscht. Das neueste Backup bleibt immer.</div></div>
+
+    <div class="kp hidden" data-kinds="cert_renew"><h4 style="margin:12px 0 4px">Erneuern, wenn nur noch … Tage Restlaufzeit</h4>
+      <div class="row" style="margin-top:0" id="sc_dayChips"></div>
+      <div class="grid two"><div><label for="sc_renew">Resttage</label><input id="sc_renew" type="number" min="1" max="60" value="14"></div></div>
+      <label class="chk"><input type="checkbox" id="sc_cmail"><span>Nach der Erneuerung die Mailserver prüfen (liefern sie schon das neue Zertifikat?)</span></label>
+      <div class="small">Erneuert wird das zuletzt erzeugte Zertifikat der Domain mit denselben Namen und derselben Schlüsselart; CA/Konto stammen aus den Einstellungen. Das Zeitplan-Intervall legt fest, wie oft geprüft wird (täglich reicht).</div></div>
+
+    <div class="kp hidden" data-kinds="healthcheck"><h4 style="margin:12px 0 4px">Prüfungen <span data-wiki="healthcheck"></span></h4>
+      <div class="grid two"><div><label for="sc_warncert">Zertifikat warnen ab … Tagen</label><input id="sc_warncert" type="number" min="1" value="14"></div>
+        <div><label for="sc_bage">Backup darf höchstens … Tage alt sein</label><input id="sc_bage" type="number" min="1" value="2"></div></div>
+      <label class="chk"><input type="checkbox" id="sc_hmail"><span>Auch das TLS-Zertifikat der Mailserver prüfen</span></label>
+      <div class="small">Geprüft werden: OpenSSL, Zugang und Zone, Nameserver, Zertifikat-Restlaufzeit, Challenge-Reste, Backup-Alter, Zustand der anderen Aufgaben.</div></div>
+
+    <div class="kp hidden" data-kinds="record_lifetime"><h4 style="margin:12px 0 4px">Regeln <span data-wiki="lifetime"></span></h4>
+      <div class="small">Das Alter zählt ab dem Zeitpunkt, an dem das Tool den Record zum ersten Mal gesehen hat (netcup speichert kein Erstellungsdatum). Die erste passende Regel gilt. NS-/Systemeinträge werden nie angefasst.</div>
+      <div id="sc_rules"></div>
+      <div class="row"><button class="sec small" id="sc_ruleAdd">＋ Regel</button><button class="sec small" id="sc_ruleAcme">＋ Vorlage: _acme-challenge-TXT nach 1 Tag löschen</button>
+        <button class="sec small" id="sc_preview">Vorschau (Zone laden, nichts ändern)</button></div>
+      <div id="sc_previewOut" class="small"></div>
+      <label class="chk"><input type="checkbox" id="sc_dry" checked><span>Trockenlauf – nur melden, nichts ändern (erst ausschalten, wenn die Vorschau stimmt)</span></label>
+      <div class="grid two"><div><label for="sc_maxact">Sicherheitsgrenze: höchstens … Änderungen pro Lauf</label><input id="sc_maxact" type="number" min="1" value="10"></div></div></div>
+
+    <label class="chk"><input type="checkbox" id="sc_enabled" checked><span>Aufgabe aktiv</span></label>
+    <div class="row"><button id="sc_save">Aufgabe speichern</button><button id="sc_reset" class="sec">Neu / Abbrechen</button></div>
+  </div>
+
+  <div class="panel"><h3 style="margin-top:0">Ereignisse &amp; erkannte Änderungen</h3>
+    <div id="scEvents" class="small"></div>
+    <div class="row"><button class="sec small" id="scEvClear">Ereignisse leeren</button></div></div>
+
+  <div class="panel"><h3 style="margin-top:0">Gespeicherte Zonen-Backups</h3>
+    <div class="row" style="margin-top:0"><select id="sc_bdom" style="max-width:260px"></select><button class="sec small" id="sc_bload">Liste laden</button></div>
+    <div id="scBackups" class="small"></div></div>
+</section>
+
+<!-- 10 Logs -->
 <section class="tab" id="tab-logs">
   <h2>Logs &amp; Aufgaben</h2>
   <div class="panel"><h3 style="margin-top:0">Aufgaben</h3><div id="taskList" class="small"></div></div>
@@ -296,6 +366,7 @@
 <script src="/static/certs.js"></script>
 <script src="/static/export.js"></script>
 <script src="/static/mailtls.js"></script>
+<script src="/static/schedule.js"></script>
 <script src="/static/logs.js"></script>
 <script src="/static/wiki.js"></script>
 <script>NT.start();</script>

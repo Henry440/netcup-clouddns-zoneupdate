@@ -11,6 +11,7 @@ from pathlib import Path
 from .api import ROUTES
 from .config import APP, DATA_DIR, DEFAULT_TIMEOUT, ENV_FILE, SETTINGS_DEFAULTS, ensure_dirs, write_env
 from .errors import NetcupError, UserError
+from .schedule import start_scheduler
 from .tasks import LOG, TASKS
 from .transport import STATE
 
@@ -104,7 +105,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def main(argv=None):
     argv = sys.argv if argv is None else argv
-    port = int(argv[1]) if len(argv) > 1 else 8080
+    args = [a for a in argv[1:] if not a.startswith("--")]
+    port = int(args[0]) if args else 8080
+    no_browser = "--no-browser" in argv or "--headless" in argv
     first = not ENV_FILE.exists()
     ensure_dirs()
     if first:  # Erststart: Datenordner + .env mit Standardwerten anlegen
@@ -115,10 +118,13 @@ def main(argv=None):
     url = f"http://127.0.0.1:{port}"
     LOG.info("server", f"Gestartet auf {url}, Datenordner {DATA_DIR}")
     print(f"Netcup DNS-Tool läuft auf {url}  (Beenden mit Strg+C)")
-    try:
-        webbrowser.open(url)
-    except Exception:
-        pass
+    start_scheduler()
+    LOG.info("plan", "Aufgabenplaner gestartet (geplante Aufgaben laufen, solange das Tool läuft).")
+    if not no_browser:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
     try:
         server.serve_forever()
     except KeyboardInterrupt:
