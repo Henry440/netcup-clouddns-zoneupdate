@@ -7,6 +7,9 @@
     zone_backup: 'Lädt die Zone und speichert sie als BIND-Zonendatei in .netcuptool/backups. Alte Backups werden nach Anzahl und/oder Alter gelöscht.',
     cert_renew: 'Erneuert das zuletzt erzeugte Zertifikat automatisch, wenn die Restlaufzeit unter die gewählte Schwelle fällt.',
     healthcheck: 'Prüft, ob alles läuft: Zugang, Nameserver, Zertifikat, Backups, andere Aufgaben. Auffälligkeiten werden als Ereignis gemeldet.',
+    dyndns: 'Hält den A-Record (z. B. @) mit der aktuellen öffentlichen IP synchron – mit festem Intervall oder nur bei IP-Änderung.',
+    security_check: 'Prüft die Zone regelmäßig auf Fehlkonfigurationen (SPF, DMARC, DKIM, MX, CAA, CNAMEs …) und meldet neue Befunde nach Schweregrad.',
+    api_tls: 'Prüft, ob das TLS-Zertifikat der netcup-API jetzt gültig ist oder weiterhin falsch ausgeliefert wird. Meldet Statuswechsel.',
     record_lifetime: 'Entfernt oder ändert Records nach X Tagen (z. B. Test-Einträge, _acme-challenge-Reste). Erst als Trockenlauf testen.',
   };
   let editing = null, data = null, rules = [];
@@ -18,12 +21,29 @@
     const k = $('sc_kind').value;
     $('sc_kindHint').textContent = HINT[k] || '';
     document.querySelectorAll('#scForm .kp').forEach(n => n.classList.toggle('hidden', !n.dataset.kinds.split(' ').includes(k)));
+    $('sc_domBox').classList.toggle('hidden', k === 'api_tls');
   }
   function showMode() {
     const m = $('sc_mode').value;
     $('sc_intBox').classList.toggle('hidden', m !== 'interval');
     $('sc_wdBox').classList.toggle('hidden', m !== 'weekly');
-    $('sc_tBox').classList.toggle('hidden', m === 'interval');
+    $('sc_tBox').classList.toggle('hidden', m === 'interval' || m === 'cron');
+    $('sc_cronBox').classList.toggle('hidden', m !== 'cron');
+    $('sc_cronHelp').classList.toggle('hidden', m !== 'cron');
+    if (m === 'cron') cronPreview();
+  }
+  function dynParams() {
+    return {hosts: $('sc_dhosts').value, ttl: $('sc_dttl').value, mode: $('sc_dmode').value, ipv6: $('sc_dv6').checked, verify: $('sc_dverify').checked, ip_url: $('sc_durl').value.trim()};
+  }
+  let cronTimer = null;
+  function cronPreview() {
+    clearTimeout(cronTimer);
+    cronTimer = setTimeout(async () => {
+      try {
+        const d = await NT.api('cron_preview', {cron: $('sc_cron').value}, false);
+        $('sc_cronOut').replaceChildren(el('div', {}, 'Nächste Läufe: ' + d.times.join(' · ')), d.warn ? el('div', {class: 'st-err'}, '✗ ' + d.warn) : '');
+      } catch (e) { $('sc_cronOut').replaceChildren(el('div', {class: 'st-err'}, '✗ ' + e.message)); }
+    }, 300);
   }
   function renderRules() {
     $('sc_rules').replaceChildren(...rules.map((r, i) => {
@@ -51,9 +71,11 @@
     if (k === 'zone_backup') Object.assign(params, {keep_count: num('sc_keepcount'), keep_days: num('sc_keepdays'), only_on_change: $('sc_onlychange').checked});
     if (k === 'cert_renew') Object.assign(params, {renew_days: num('sc_renew'), mail_check: $('sc_cmail').checked});
     if (k === 'healthcheck') Object.assign(params, {warn_cert_days: num('sc_warncert'), max_backup_age_days: num('sc_bage'), mail_check: $('sc_hmail').checked});
+    if (k === 'dyndns') Object.assign(params, dynParams());
+    if (k === 'security_check') Object.assign(params, {min_sev: $('sc_minsev').value, live: $('sc_seclive').checked});
     if (k === 'record_lifetime') Object.assign(params, {rules: rules.map(r => ({...r})), dry_run: $('sc_dry').checked, max_actions: num('sc_maxact')});
     return {id: editing, kind: k, domain: $('sc_domain').value, name: $('sc_name').value, enabled: $('sc_enabled').checked, params,
-            schedule: {mode: $('sc_mode').value, every: num('sc_every'), unit: $('sc_unit').value, time: $('sc_time').value, weekday: num('sc_wday')}};
+            schedule: {mode: $('sc_mode').value, every: num('sc_every'), unit: $('sc_unit').value, time: $('sc_time').value, weekday: num('sc_wday'), cron: $('sc_cron').value}};
   }
   function fillForm(t) {
     editing = t ? t.id : null;
@@ -62,6 +84,8 @@
     $('sc_kind').value = t ? t.kind : 'zone_backup'; $('sc_kind').disabled = !!t;
     if (t) $('sc_domain').value = t.domain; else if (NT.profiles[$('domain').value.trim()]) $('sc_domain').value = $('domain').value.trim();
     $('sc_name').value = t ? t.name : ''; $('sc_enabled').checked = t ? t.enabled : true;
+    $('sc_dhosts').value = (p.hosts || ['@']).join(', '); $('sc_dttl').value = p.ttl || 300; $('sc_dmode').value = p.mode || 'on_change'; $('sc_dv6').checked = !!p.ipv6; $('sc_dverify').checked = !!p.verify; $('sc_durl').value = p.ip_url || '';
+    $('sc_cron').value = s.cron || '0 3 * * *'; $('sc_minsev').value = p.min_sev || 'low'; $('sc_seclive').checked = !!p.live;
     $('sc_mode').value = s.mode; $('sc_every').value = s.every || 6; $('sc_unit').value = s.unit || 'hours'; $('sc_time').value = s.time || '03:00'; $('sc_wday').value = s.weekday || 0;
     $('sc_detect').checked = p.detect_changes !== false;
     $('sc_keepcount').value = p.keep_count ?? 30; $('sc_keepdays').value = p.keep_days ?? 90; $('sc_onlychange').checked = !!p.only_on_change;
@@ -77,14 +101,14 @@
   function renderList() {
     const warn = [];
     if (!data.key_saved) warn.push('„API-Keys speichern“ ist in den Einstellungen aus – geplante Aufgaben können dann nicht ohne Browser auf netcup zugreifen.');
-    data.tasks.filter(t => !t.has_key).forEach(t => warn.push(`Für ${t.domain} ist kein API-Key gespeichert (Aufgabe „${t.name}“ schlägt fehl).`));
+    data.tasks.filter(t => t.domain && !t.has_key).forEach(t => warn.push(`Für ${t.domain} ist kein API-Key gespeichert (Aufgabe „${t.name}“ schlägt fehl).`));
     $('scWarn').classList.toggle('hidden', !warn.length); $('scWarn').textContent = warn.join(' ');
     $('scList').replaceChildren(...(data.tasks.length ? data.tasks.map(t => {
       const cls = t.running ? 'st-warn' : LV[t.last_status] || 'st-same';
       const card = el('div', {class: 'panel'},
         el('div', {}, el('b', {}, t.name), ' ', el('span', {class: 'chip ' + (t.enabled ? 'ok' : 'warn')}, t.enabled ? 'aktiv' : 'pausiert'),
           t.running ? el('span', {class: 'chip warn'}, 'läuft …') : ''),
-        el('div', {class: 'small'}, `${t.kind_label} · ${t.domain} · ${t.when}`),
+        el('div', {class: 'small'}, `${t.kind_label} · ${t.domain || 'ohne Domain'} · ${t.when}`),
         el('div', {class: 'small'}, `Nächster Lauf: ${t.enabled ? fmt(t.next_run) : 'pausiert'} · Letzter Lauf: ${fmt(t.last_run)}`),
         t.last_message ? el('div', {class: 'small ' + cls}, ({ok: '✓ ', warn: '⚠ ', error: '✗ '})[t.last_status] + t.last_message) : '',
         (t.last_detail || []).length ? el('details', {}, el('summary', {class: 'small'}, `Details (${t.last_detail.length})`), el('pre', {class: 'log'}, t.last_detail.join('\n'))) : '',
@@ -119,8 +143,19 @@
 
   /* ---------- Ereignisse ---------- */
   $('sc_kind').append(...Object.entries({zone_load: 'Zone laden (mit Änderungserkennung)', zone_backup: 'Zone sichern (Backup mit Aufbewahrung)', cert_renew: 'Zertifikat automatisch erneuern',
-    healthcheck: 'Healthcheck', record_lifetime: 'Record-Lebensdauer (entfernen/ändern nach X Tagen)'}).map(([v, t]) => el('option', {value: v}, t)));
+    healthcheck: 'Healthcheck', security_check: 'Sicherheitsprüfung (Best Practice)', dyndns: 'DynDNS (IP-Update)', api_tls: 'API-TLS-Zertifikat prüfen', record_lifetime: 'Record-Lebensdauer (entfernen/ändern nach X Tagen)'}).map(([v, t]) => el('option', {value: v}, t)));
   [1, 2, 7, 14, 21, 28].forEach(d => $('sc_dayChips').append(el('button', {class: 'tchip', onclick: () => { $('sc_renew').value = d; }}, d + (d === 1 ? ' Tag' : ' Tage'))));
+  [['alle 15 Min', '*/15 * * * *'], ['stündlich', '0 * * * *'], ['täglich 03:00', '0 3 * * *'], ['Mo–Fr 06:30', '30 6 * * 1-5'], ['sonntags 04:00', '0 4 * * 0'], ['monatlich am 1.', '0 2 1 * *']]
+    .forEach(([t, v]) => $('sc_cronChips').append(el('button', {class: 'tchip', type: 'button', onclick: () => { $('sc_cron').value = v; cronPreview(); }}, t + ' · ' + v)));
+  $('sc_cron').addEventListener('input', cronPreview);
+  $('sc_dip').addEventListener('click', NT.guard(async () => {
+    const d = await NT.api('dyndns_ip', {ip_url: $('sc_durl').value.trim()}, false);
+    $('sc_dout').textContent = `Öffentliche IPv4: ${d.ipv4}` + (d.ipv6 ? ` · IPv6: ${d.ipv6}` : ' · keine IPv6 erreichbar');
+  }));
+  $('sc_dnow').addEventListener('click', NT.guard(async () => {
+    const d = await NT.api('dyndns_now', dynParams(), true);
+    $('sc_dout').replaceChildren(el('div', {class: d.status === 'ok' ? 'st-ok' : 'st-err'}, (d.status === 'ok' ? '✓ ' : '✗ ') + d.message), ...d.lines.map(l => el('div', {}, l)));
+  }));
   $('sc_kind').addEventListener('change', showKind); $('sc_mode').addEventListener('change', showMode);
   $('sc_ruleAdd').addEventListener('click', () => { rules.push({name: '*', type: '', rdata: '*', after_days: 7, action: 'delete', value: ''}); renderRules(); });
   $('sc_ruleAcme').addEventListener('click', () => { rules.push({name: '_acme-challenge*', type: 'TXT', rdata: '*', after_days: 1, action: 'delete', value: ''}); renderRules(); });

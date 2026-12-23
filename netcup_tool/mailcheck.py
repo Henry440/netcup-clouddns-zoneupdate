@@ -103,23 +103,28 @@ def _handshake(host, port, kind, verify):
 
 
 def parse_cert(der):
+    """Zertifikat (DER) mit der openssl-CLI auslesen – nur Optionen, die auch LibreSSL (macOS) kennt."""
     with tempfile.TemporaryDirectory(prefix="nct-") as d:
         p = Path(d) / "c.der"
         p.write_bytes(der)
         out = openssl(["x509", "-inform", "DER", "-in", str(p), "-noout", "-subject", "-issuer", "-serial",
-                       "-dates", "-fingerprint", "-sha256", "-ext", "subjectAltName"]).decode()
+                       "-dates", "-fingerprint", "-sha256", "-text"]).decode(errors="replace")
     info = {"san": []}
     for l in out.splitlines():
-        if "=" in l and not l.startswith(" "):
-            k, v = l.split("=", 1)
-            k = k.strip().lower()
+        m = re.match(r"^(subject|issuer|serial|notBefore|notAfter|SHA256 Fingerprint)\s*=\s*(.*)$", l.strip(), re.I)
+        if m:
+            k, v = m.group(1).lower(), m.group(2).strip()
             if k == "sha256 fingerprint":
-                info["fingerprint"] = v.strip().replace(":", "").lower()
-            elif k in ("subject", "issuer", "serial", "notbefore", "notafter"):
-                info[k] = v.strip()
-        elif "DNS:" in l:
-            info["san"] += [x.strip()[4:].lower() for x in l.split(",") if x.strip().startswith("DNS:")]
-    na = datetime.datetime.strptime(info["notafter"].replace("  ", " "), "%b %d %H:%M:%S %Y GMT")
+                info["fingerprint"] = v.replace(":", "").lower()
+            else:
+                info[k] = v.lstrip("/ ") if k in ("subject", "issuer") and v.startswith("/") else v
+    m = re.search(r"Subject Alternative Name:[^\n]*\n\s*([^\n]+)", out)
+    if m:
+        info["san"] = [x.strip()[4:].lower() for x in m.group(1).split(",") if x.strip().startswith("DNS:")]
+    if not info["san"]:   # Zertifikat ohne SAN: Common Name als Notlösung
+        cn = re.search(r"CN\s*=\s*([^,/\n]+)", info.get("subject", ""))
+        info["san"] = [cn.group(1).strip().lower()] if cn else []
+    na = datetime.datetime.strptime(re.sub(r"\s+", " ", info["notafter"]).replace(" GMT", ""), "%b %d %H:%M:%S %Y")
     info["not_after"] = na.isoformat() + "Z"
     info["days_left"] = (na - datetime.datetime.utcnow()).days
     return info

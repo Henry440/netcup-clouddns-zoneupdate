@@ -94,3 +94,10 @@ span.help { display:inline-block; width:18px; text-align:center; border:1px soli
 dialog { background:var(--panel); color:inherit; border:1px solid var(--green); border-radius:10px; max-width:min(560px,92vw); padding:14px 16px; }
 dialog::backdrop { background:rgba(0,0,0,.6); }
 details { margin:6px 0; } summary { cursor:pointer; }
+.finding { border:1px solid var(--line, #1f3a5a); border-left-width:4px; border-radius:8px; padding:6px 10px; margin:6px 0; background:rgba(255,255,255,.02); }
+.finding.sev-high { border-left-color:var(--err); } .finding.sev-medium { border-left-color:var(--warn); } .finding.sev-low { border-left-color:var(--green); }
+.finding summary { cursor:pointer; font-weight:600; } .finding .fix { color:var(--green); }
+.secscore { display:flex; gap:14px; align-items:center; }
+.grade { font-size:2.2rem; font-weight:700; width:3.2rem; height:3.2rem; display:inline-flex; align-items:center; justify-content:center; border-radius:12px; border:2px solid; }
+.grade.ok { color:var(--green); border-color:var(--green); } .grade.warn { color:var(--warn); border-color:var(--warn); } .grade.err { color:var(--err); border-color:var(--err); }
+.tchip.on { outline:2px solid var(--green); }

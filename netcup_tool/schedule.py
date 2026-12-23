@@ -10,7 +10,7 @@ import threading
 import time
 import traceback
 
-from . import acme, mailcheck, state
+from . import acme, apitls, cron, dyndns, mailcheck, security, state
 from .backends import apply_changes, opened
 from .common import clean_domain
 from .config import DATA_DIR, DOMAIN_RE, KEY_TYPES, acme_settings, read_domains, read_env, write_private
@@ -28,7 +28,9 @@ LOCK = threading.RLock()
 RUNNING = {}          # Aufgaben-ID → Startzeit
 DOMAIN_LOCKS = {}
 KINDS = {"zone_load": "Zone laden (mit Änderungserkennung)", "zone_backup": "Zone sichern (Backup)",
-         "cert_renew": "Zertifikat erneuern", "healthcheck": "Healthcheck", "record_lifetime": "Record-Lebensdauer"}
+         "cert_renew": "Zertifikat erneuern", "healthcheck": "Healthcheck", "record_lifetime": "Record-Lebensdauer",
+         "security_check": "Security-Best-Practice-Prüfung", "api_tls": "API-TLS-Zertifikat prüfen", "dyndns": "DynDNS (IP-Update)"}
+NO_DOMAIN_KINDS = {"api_tls"}      # Aufgaben ohne Domain
 UNITS = {"minutes": 60, "hours": 3600, "days": 86400}
 STATUS_ORDER = {"ok": 0, "info": 0, "warn": 1, "error": 2}
 
@@ -70,6 +72,8 @@ def read_runs(limit=30):
 def next_run(sch, after):
     """Nächster Zeitpunkt (Unix-Zeit) nach `after`."""
     mode = sch["mode"]
+    if mode == "cron":
+        return cron.next_after(sch["cron"], after)[0]
     if mode == "interval":
         return after + sch["every"] * UNITS[sch["unit"]]
     hh, mm = (int(x) for x in sch["time"].split(":"))
@@ -82,6 +86,8 @@ def next_run(sch, after):
 
 
 def describe_schedule(sch):
+    if sch["mode"] == "cron":
+        return f"Cron „{sch['cron']}“"
     if sch["mode"] == "interval":
         u = {"minutes": "Minute(n)", "hours": "Stunde(n)", "days": "Tag(e)"}[sch["unit"]]
         return f"alle {sch['every']} {u}"
@@ -106,10 +112,16 @@ def _int(v, lo, hi, label, default=None):
 
 def validate_schedule(s):
     mode = str(s.get("mode") or "interval")
-    if mode not in ("interval", "daily", "weekly"):
+    if mode not in ("interval", "daily", "weekly", "cron"):
         raise UserError("Unbekannter Zeitplan.")
     out = {"mode": mode}
-    if mode == "interval":
+    if mode == "cron":
+        expr = " ".join(str(s.get("cron") or "").split())
+        cron.parse(expr)                     # wirft UserError bei ungültiger Syntax
+        out["cron"] = expr
+        if cron.min_gap_minutes(expr) < 5:
+            raise UserError("Der Cron-Ausdruck läuft öfter als alle 5 Minuten – das kleinste erlaubte Intervall ist 5 Minuten.")
+    elif mode == "interval":
         unit = str(s.get("unit") or "hours")
         if unit not in UNITS:
             raise UserError("Unbekannte Einheit im Zeitplan.")
@@ -158,6 +170,11 @@ def validate_params(kind, p):
         out["warn_cert_days"] = _int(p.get("warn_cert_days"), 1, 90, "Die Warnschwelle für das Zertifikat", 14)
         out["max_backup_age_days"] = _int(p.get("max_backup_age_days"), 1, 3650, "Das maximale Backup-Alter", 2)
         out["mail_check"] = bool(p.get("mail_check", False))
+    elif kind == "dyndns":
+        out.update(dyndns.validate_params(p))
+    elif kind == "security_check":
+        out["live"] = bool(p.get("live", False))
+        out["min_sev"] = str(p.get("min_sev") or "low") if str(p.get("min_sev") or "low") in ("high", "medium", "low") else "low"
     elif kind == "record_lifetime":
         out["rules"] = validate_rules(p.get("rules"))
         if not out["rules"]:
@@ -172,11 +189,13 @@ def validate_task(d, old=None):
     if kind not in KINDS:
         raise UserError("Bitte eine Aufgabenart wählen.")
     domain = str(d.get("domain") or "").strip().lower()
-    if not DOMAIN_RE.match(domain):
+    if kind in NO_DOMAIN_KINDS:
+        domain = ""
+    elif not DOMAIN_RE.match(domain):
         raise UserError("Bitte eine Domain wählen.")
-    if domain not in read_domains():
+    elif domain not in read_domains():
         raise UserError(f"{domain} ist nicht in der Domainliste (Tab Einstellungen).")
-    name = str(d.get("name") or "").strip() or f"{KINDS[kind]} – {domain}"
+    name = str(d.get("name") or "").strip() or (f"{KINDS[kind]} – {domain}" if domain else KINDS[kind])
     t = dict(old or {})
     t.update({"id": (old or {}).get("id") or os.urandom(4).hex(), "name": name[:80], "kind": kind, "domain": domain,
               "enabled": bool(d.get("enabled", True)), "schedule": validate_schedule(d.get("schedule") or {}),
@@ -478,7 +497,20 @@ def run_record_lifetime(task, force_dry=False):
     return "ok", msg, lines
 
 
-RUNNERS = {"zone_load": run_zone_load, "zone_backup": run_zone_backup, "cert_renew": run_cert_renew,
+def run_security_check(task):
+    recs, _, _ = load_and_observe(task)
+    return security.run_scheduled(task, recs)
+
+
+def run_dyndns(task):
+    return dyndns.run(task, conn(task["domain"]))
+
+
+def run_api_tls(task):
+    return apitls.run_scheduled()
+
+
+RUNNERS = {"dyndns": run_dyndns, "security_check": run_security_check, "api_tls": run_api_tls, "zone_load": run_zone_load, "zone_backup": run_zone_backup, "cert_renew": run_cert_renew,
            "healthcheck": run_healthcheck, "record_lifetime": run_record_lifetime}
 
 
@@ -496,7 +528,7 @@ def execute(task_id, manual=False):
     try:
         with dl:
             set_transport()
-            LOG.info("plan", f"{'Manueller' if manual else 'Geplanter'} Lauf: {task['name']} ({task['domain']})")
+            LOG.info("plan", f"{'Manueller' if manual else 'Geplanter'} Lauf: {task['name']}" + (f" ({task['domain']})" if task["domain"] else ""))
             status, msg, details = RUNNERS[task["kind"]](task)
     except (UserError, NetcupError) as e:
         status, msg = "error", str(e)
@@ -504,7 +536,7 @@ def execute(task_id, manual=False):
         traceback.print_exc()
         status, msg = "error", f"Interner Fehler: {e}"
     secs = time.time() - t0
-    LOG.add({"ok": "info", "warn": "warn", "error": "error"}[status], "plan", f"{task['name']} ({task['domain']}): {msg}")
+    LOG.add({"ok": "info", "warn": "warn", "error": "error"}[status], "plan", f"{task['name']}" + (f" ({task['domain']})" if task["domain"] else "") + f": {msg}")
     TASKS.finish(tid, "ok" if status != "error" else "error", msg)
     with LOCK:
         tasks = load_tasks()
@@ -591,6 +623,14 @@ def api_sched_run(payload):
         raise UserError("Die Aufgabe läuft gerade.")
     start_run(tid, manual=True)
     return {"info": "Aufgabe gestartet."}
+
+
+def api_cron_preview(payload):
+    """Die nächsten Ausführungszeiten eines Cron-Ausdrucks (zur Kontrolle im Formular)."""
+    expr = " ".join(str(payload.get("cron") or "").split())
+    times = cron.next_after(expr, time.time(), 5)
+    warn = "Läuft öfter als alle 5 Minuten – wird beim Speichern abgelehnt." if cron.min_gap_minutes(expr) < 5 else ""
+    return {"times": [time.strftime("%a %d.%m.%Y %H:%M", time.localtime(t)) for t in times], "warn": warn}
 
 
 def api_sched_preview(payload):

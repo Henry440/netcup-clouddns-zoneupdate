@@ -26,9 +26,10 @@
     <button data-tab="records">6 Records</button>
     <button data-tab="export">7 Zone erzeugen</button>
     <button data-tab="mailtls">8 Mailserver</button>
-    <button data-tab="tasks">9 Aufgaben</button>
-    <button data-tab="logs">10 Logs <span id="logBadge" class="badge hidden"></span></button>
-    <button data-tab="wiki">11 Wiki</button>
+    <button data-tab="security">9 Sicherheit</button>
+    <button data-tab="tasks">10 Aufgaben</button>
+    <button data-tab="logs">11 Logs <span id="logBadge" class="badge hidden"></span></button>
+    <button data-tab="wiki">12 Wiki</button>
   </nav>
 </header>
 <main>
@@ -66,6 +67,8 @@
     <label class="chk"><input type="checkbox" id="saveKey"><span>API-Keys (und Legacy-Passwörter) speichern
       <span class="small">(Klartext in <code>.netcuptool/domains.json</code>, Dateirechte nur für den Benutzer – nur auf vertrauenswürdigen Rechnern; sonst gelten Keys nur bis zum Beenden des Tools)</span></span></label>
     <div class="hint small" id="apiHint"></div>
+    <div class="row"><button class="sec small" id="apiTlsRun">TLS-Zertifikat der API prüfen <span data-wiki="apitls"></span></button></div>
+    <div id="apiTlsOut"></div>
   </div>
   <div class="panel">
     <h3 style="margin-top:0">Zertifikate (ACME)</h3>
@@ -263,7 +266,20 @@
   </div>
 </section>
 
-<!-- 9 Aufgaben -->
+<!-- 9 Sicherheit -->
+<section class="tab" id="tab-security">
+  <h2>Sicherheit &amp; Best Practice <span data-wiki="security"></span></h2>
+  <div class="panel">
+    <p class="small">Prüft die Records der Domain auf typische Fehlkonfigurationen (SPF, DKIM, DMARC, MX, CAA, CNAMEs, Hygiene) und stuft Befunde in <b>schwerwiegend</b>, <b>mittel</b> und <b>leicht</b> ein. Alles wird lokal ausgewertet; nur die optionale Live-Prüfung fragt öffentliche DNS-Resolver (DNS-over-HTTPS).</p>
+    <label class="chk"><input type="radio" name="sec_src" value="table" checked><span>Aktuelle Tabelle aus Tab 6 „Records“ (inkl. noch nicht übertragener Änderungen)</span></label>
+    <label class="chk"><input type="radio" name="sec_src" value="api"><span>Frisch von netcup laden</span></label>
+    <label class="chk"><input type="checkbox" id="sec_live"><span>Live-Prüfung (DNSSEC, hängende CNAME-Ziele) <span class="small">– braucht Internet/DoH</span></span></label>
+    <div class="row"><button id="sec_run">Sicherheit prüfen</button></div>
+  </div>
+  <div id="sec_out"></div>
+</section>
+
+<!-- 10 Aufgaben -->
 <section class="tab" id="tab-tasks">
   <h2>Geplante Aufgaben <span data-wiki="sched"></span></h2>
   <div id="scWarn" class="hint warn hidden"></div>
@@ -276,17 +292,23 @@
     <h3 style="margin-top:0" id="scFormTitle">Neue Aufgabe</h3>
     <div class="grid two">
       <div><label for="sc_kind">Art</label><select id="sc_kind"></select></div>
-      <div><label for="sc_domain">Domain</label><select id="sc_domain"></select></div>
+      <div id="sc_domBox"><label for="sc_domain">Domain</label><select id="sc_domain"></select></div>
       <div style="grid-column:1/-1"><label for="sc_name">Name (optional)</label><input id="sc_name" autocomplete="off" placeholder="z. B. Nächtliches Backup"></div>
     </div>
     <div class="hint small" id="sc_kindHint"></div>
     <h4 style="margin:12px 0 4px">Zeitplan</h4>
     <div class="row" style="margin-top:0">
-      <select id="sc_mode" style="max-width:200px"><option value="interval">Intervall</option><option value="daily">Täglich</option><option value="weekly">Wöchentlich</option></select>
+      <select id="sc_mode" style="max-width:200px"><option value="interval">Intervall</option><option value="daily">Täglich</option><option value="weekly">Wöchentlich</option><option value="cron">Cron</option></select>
       <span id="sc_intBox" class="row" style="margin:0">alle <input id="sc_every" type="number" min="1" value="6" style="width:90px" inputmode="numeric">
         <select id="sc_unit" style="max-width:130px"><option value="minutes">Minuten</option><option value="hours" selected>Stunden</option><option value="days">Tage</option></select></span>
       <span id="sc_wdBox" class="hidden"><select id="sc_wday" style="max-width:110px"><option value="0">Montag</option><option value="1">Dienstag</option><option value="2">Mittwoch</option><option value="3">Donnerstag</option><option value="4">Freitag</option><option value="5">Samstag</option><option value="6">Sonntag</option></select></span>
       <span id="sc_tBox" class="hidden">um <input id="sc_time" type="time" value="03:00" style="width:120px"></span>
+      <span id="sc_cronBox" class="hidden" style="flex:1;min-width:220px"><input id="sc_cron" value="0 3 * * *" spellcheck="false" autocomplete="off" inputmode="latin" style="font-family:monospace" aria-label="Cron-Ausdruck"></span>
+    </div>
+    <div id="sc_cronHelp" class="hidden">
+      <div class="small">Cron: <code>Minute Stunde Tag Monat Wochentag</code> <span data-wiki="cron"></span> · Vorlagen:</div>
+      <div class="row" style="margin-top:4px" id="sc_cronChips"></div>
+      <div id="sc_cronOut" class="small"></div>
     </div>
 
     <div class="kp" data-kinds="zone_load zone_backup healthcheck record_lifetime"><label class="chk"><input type="checkbox" id="sc_detect" checked>
@@ -310,6 +332,27 @@
       <label class="chk"><input type="checkbox" id="sc_hmail"><span>Auch das TLS-Zertifikat der Mailserver prüfen</span></label>
       <div class="small">Geprüft werden: OpenSSL, Zugang und Zone, Nameserver, Zertifikat-Restlaufzeit, Challenge-Reste, Backup-Alter, Zustand der anderen Aufgaben.</div></div>
 
+    <div class="kp hidden" data-kinds="security_check"><h4 style="margin:12px 0 4px">Sicherheitsprüfung <span data-wiki="security"></span></h4>
+      <div class="grid two"><div><label for="sc_minsev">Ereignisse melden ab Schweregrad</label><select id="sc_minsev"><option value="low">leicht (alle)</option><option value="medium">mittel und schwerwiegend</option><option value="high">nur schwerwiegend</option></select></div></div>
+      <label class="chk"><input type="checkbox" id="sc_seclive"><span>Live-Prüfung (DNSSEC, hängende CNAME-Ziele via DoH)</span></label>
+      <div class="small">Lädt die Zone und meldet <b>neue</b> Befunde (und behobene) als Ereignis; den Gesamtstand zeigt der Lauf-Status.</div></div>
+
+    <div class="kp hidden" data-kinds="dyndns"><h4 style="margin:12px 0 4px">DynDNS <span data-wiki="dyndns"></span></h4>
+      <div class="grid two">
+        <div><label for="sc_dhosts">Hostnamen (kommagetrennt)</label><input id="sc_dhosts" value="@" placeholder="@, home, vpn" autocomplete="off" spellcheck="false"></div>
+        <div><label for="sc_dttl">TTL (Sekunden)</label><input id="sc_dttl" type="number" value="300" min="60" inputmode="numeric"></div>
+        <div><label for="sc_dmode">Wann aktualisieren?</label><select id="sc_dmode"><option value="on_change">Nur wenn sich die IP geändert hat (spart API-Anfragen)</option><option value="always">Bei jedem Lauf Zone prüfen und ggf. korrigieren</option></select></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="sc_dv6"><span>Zusätzlich IPv6 (AAAA-Record)</span></label>
+      <label class="chk"><input type="checkbox" id="sc_dverify"><span>Auch im Modus „nur bei Änderung“ die Zone gegenprüfen (1 API-Anfrage je Lauf; repariert manuell geänderte Records)</span></label>
+      <label for="sc_durl">Eigener IP-Abfragedienst (optional, https://…, liefert die IP als Text)</label><input id="sc_durl" placeholder="https://…" autocomplete="off" spellcheck="false">
+      <div class="row"><button class="sec small" type="button" id="sc_dip">Aktuelle öffentliche IP anzeigen</button><button class="sec small" type="button" id="sc_dnow">Jetzt einmalig aktualisieren</button></div>
+      <div id="sc_dout" class="small"></div>
+      <div class="small">Pflegt je Hostname genau einen A- (und optional AAAA-)Record auf die öffentliche IP dieses Rechners/Netzes. Die IP wird bei externen HTTPS-Diensten (ipify, icanhazip, ident.me) erfragt. Der Container/Rechner muss dafür ins Internet können.</div></div>
+
+    <div class="kp hidden" data-kinds="api_tls"><h4 style="margin:12px 0 4px">TLS-Zertifikat der netcup-API <span data-wiki="apitls"></span></h4>
+      <div class="small">Prüft regelmäßig, ob die API-Hosts ein gültiges, vertrauenswürdiges Zertifikat mit passendem Namen ausliefern. Sobald es wieder gültig ist (oder wieder kaputt geht), gibt es ein Ereignis – dann kann „TLS-Zertifikatsfehler ignorieren“ ausgeschaltet werden. Braucht keine Domain und keinen API-Key.</div></div>
+
     <div class="kp hidden" data-kinds="record_lifetime"><h4 style="margin:12px 0 4px">Regeln <span data-wiki="lifetime"></span></h4>
       <div class="small">Das Alter zählt ab dem Zeitpunkt, an dem das Tool den Record zum ersten Mal gesehen hat (netcup speichert kein Erstellungsdatum). Die erste passende Regel gilt. NS-/Systemeinträge werden nie angefasst.</div>
       <div id="sc_rules"></div>
@@ -332,7 +375,7 @@
     <div id="scBackups" class="small"></div></div>
 </section>
 
-<!-- 10 Logs -->
+<!-- 11 Logs -->
 <section class="tab" id="tab-logs">
   <h2>Logs &amp; Aufgaben</h2>
   <div class="panel"><h3 style="margin-top:0">Aufgaben</h3><div id="taskList" class="small"></div></div>
@@ -346,7 +389,7 @@
 
 </main>
 <div id="toast" role="status"></div>
-<!-- 10 Wiki -->
+<!-- 12 Wiki -->
 <section class="tab" id="tab-wiki">
   <h2>Wiki &amp; Begriffe</h2>
   <div class="panel"><p class="small">Kurze Erklärungen zu Record-Typen, CAA-Tags, SPF/DKIM/DMARC/BIMI und Zertifikaten. Überall im Tool öffnet ein <span class="help">?</span> den passenden Eintrag.</p>
@@ -366,6 +409,7 @@
 <script src="/static/certs.js"></script>
 <script src="/static/export.js"></script>
 <script src="/static/mailtls.js"></script>
+<script src="/static/security.js"></script>
 <script src="/static/schedule.js"></script>
 <script src="/static/logs.js"></script>
 <script src="/static/wiki.js"></script>

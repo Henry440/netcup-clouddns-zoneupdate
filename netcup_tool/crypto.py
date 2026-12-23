@@ -40,4 +40,11 @@ def gen_key(path, key_type):
                 "-pkeyopt", "ec_param_enc:named_curve"]
     else:
         args = ["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:" + key_type[3:]]
-    write_private(path, openssl(args))
+    try:
+        data = openssl(args)
+    except UserError:
+        if "ec_param_enc:named_curve" not in args:
+            raise
+        # manche OpenSSL-/LibreSSL-Versionen kennen die Option nicht (dort ist named_curve ohnehin Standard)
+        data = openssl([a for i, a in enumerate(args) if a != "ec_param_enc:named_curve" and not (a == "-pkeyopt" and args[i + 1] == "ec_param_enc:named_curve")])
+    write_private(path, data)

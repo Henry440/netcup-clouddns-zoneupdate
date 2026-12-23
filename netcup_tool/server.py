@@ -1,5 +1,8 @@
-"""Lokaler Webserver (nur 127.0.0.1): statisches Frontend + JSON-API."""
+"""Webserver: statisches Frontend + JSON-API. Standard nur 127.0.0.1; für Docker per NETCUPTOOL_BIND=0.0.0.0."""
+import base64
+import hmac
 import json
+import os
 import sys
 import time
 import traceback
@@ -18,6 +21,10 @@ from .transport import STATE
 STATIC = Path(__file__).resolve().parent / "static"
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
         ".js": "application/javascript; charset=utf-8", ".svg": "image/svg+xml"}
+LOCAL = {"127.0.0.1", "localhost", "::1", "[::1]"}
+EXTRA_HOSTS = {h.strip().lower() for h in os.environ.get("NETCUPTOOL_ALLOWED_HOSTS", "").split(",") if h.strip()}
+AUTH_USER = os.environ.get("NETCUPTOOL_USER", "")
+AUTH_PASS = os.environ.get("NETCUPTOOL_PASSWORD", "")
 NO_LOG = {"/api/logs", "/api/cert_status", "/api/settings_get", "/api/acme_info"}
 
 
@@ -28,8 +35,25 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def host_ok(self):
-        host = (self.headers.get("Host") or "").split(":")[0]
-        return host in ("127.0.0.1", "localhost")
+        h = (self.headers.get("Host") or "").lower()
+        host = h[: h.index("]") + 1] if h.startswith("[") and "]" in h else h.split(":")[0]
+        return host in LOCAL or host in EXTRA_HOSTS
+
+    def auth_ok(self):
+        """Optionaler HTTP-Basic-Login (NETCUPTOOL_USER / NETCUPTOOL_PASSWORD); /healthz ist frei."""
+        if not AUTH_PASS:
+            return True
+        try:
+            user, _, pw = base64.b64decode((self.headers.get("Authorization") or "")[6:]).decode().partition(":")
+        except Exception:
+            return False
+        return hmac.compare_digest(user, AUTH_USER) & hmac.compare_digest(pw, AUTH_PASS)
+
+    def need_auth(self):
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="netcup-tool", charset="UTF-8"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def send_bytes(self, code, body, ctype):
         self.send_response(code)
@@ -44,9 +68,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_bytes(code, json.dumps(obj).encode(), "application/json; charset=utf-8")
 
     def do_GET(self):
-        if not self.host_ok():
-            return self.send_bytes(403, b"Forbidden", "text/plain")
         path = urllib.parse.urlparse(self.path).path
+        if path == "/healthz":
+            return self.send_bytes(200, b"ok", "text/plain")
+        if not self.host_ok():
+            return self.send_bytes(403, b"Forbidden (Host nicht erlaubt - ggf. NETCUPTOOL_ALLOWED_HOSTS setzen)", "text/plain")
+        if not self.auth_ok():
+            return self.need_auth()
         name = "index.html" if path in ("/", "/index.html") else path[len("/static/"):] if path.startswith("/static/") else ""
         f = STATIC / name
         if not name or "/" in name or "\\" in name or f.suffix not in MIME or not f.is_file():
@@ -55,9 +83,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.host_ok():
-            return self.send_json(403, {"ok": False, "error": "Zugriff nur über localhost erlaubt."})
+            return self.send_json(403, {"ok": False, "error": "Host nicht erlaubt (nur localhost bzw. NETCUPTOOL_ALLOWED_HOSTS)."})
+        if not self.auth_ok():
+            return self.need_auth()
         origin = self.headers.get("Origin")
-        if origin and urllib.parse.urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
+        if origin and urllib.parse.urlparse(origin).hostname not in LOCAL | EXTRA_HOSTS:
             return self.send_json(403, {"ok": False, "error": "Anfragen von fremden Webseiten sind nicht erlaubt."})
         tid = None
         path = self.path
@@ -114,8 +144,15 @@ def main(argv=None):
         write_env(dict(SETTINGS_DEFAULTS))
         APP["first_run"] = True
         print(f"Erster Start: Einstellungsordner angelegt in {DATA_DIR}")
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    url = f"http://127.0.0.1:{port}"
+    bind = os.environ.get("NETCUPTOOL_BIND", "127.0.0.1")
+    for a in argv:
+        if a.startswith("--bind="):
+            bind = a[7:]
+    if bind not in ("127.0.0.1", "localhost", "::1") and not AUTH_PASS:
+        print("WARNUNG: Das Tool lauscht auf %s ohne Anmeldung. Es verwaltet API-Keys – bitte NETCUPTOOL_USER/NETCUPTOOL_PASSWORD "
+              "setzen oder den Port nur lokal bzw. hinter einem Reverse-Proxy mit Login veröffentlichen." % bind)
+    server = ThreadingHTTPServer((bind, port), Handler)
+    url = f"http://{'127.0.0.1' if bind in ('0.0.0.0', '::') else bind}:{port}"
     LOG.info("server", f"Gestartet auf {url}, Datenordner {DATA_DIR}")
     print(f"Netcup DNS-Tool läuft auf {url}  (Beenden mit Strg+C)")
     start_scheduler()

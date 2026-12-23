@@ -1,0 +1,21 @@
+services:
+  netcup-tool:
+    build: .
+    image: netcup-tool:latest
+    container_name: netcup-tool
+    restart: unless-stopped
+    ports:
+      # Standard: nur vom Docker-Host aus erreichbar. Für das LAN: "8080:8080" (dann unbedingt Login setzen!)
+      - "127.0.0.1:${PORT:-8080}:8080"
+    volumes:
+      - ./data:/data            # persistent: .env, domains.json, Zertifikate, Backups, Aufgaben, Zustand
+    environment:
+      TZ: ${TZ:-Europe/Berlin}  # Cron-Zeitpläne laufen in dieser Zeitzone
+      # Login (empfohlen, sobald der Port nicht nur lokal erreichbar ist):
+      NETCUPTOOL_USER: ${NETCUPTOOL_USER:-admin}
+      NETCUPTOOL_PASSWORD: ${NETCUPTOOL_PASSWORD:-}
+      # Hostnamen, unter denen das Tool aufgerufen wird (LAN-IP, Domain hinter Reverse-Proxy), kommagetrennt:
+      NETCUPTOOL_ALLOWED_HOSTS: ${NETCUPTOOL_ALLOWED_HOSTS:-}
+      # Optional: eigene CA (TLS-Inspektion) – Datei unten als Volume einbinden
+      # NETCUP_CA_BUNDLE: /ca/ca.pem
+    # volumes:  - ./ca.pem:/ca/ca.pem:ro

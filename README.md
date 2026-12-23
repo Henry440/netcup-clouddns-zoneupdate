@@ -1,6 +1,28 @@
 # Netcup DNS-Tool
 
 Start: `python start.py [port]` (Standard 8080) – öffnet http://127.0.0.1:8080
+Dauerbetrieb für geplante Aufgaben ohne Browser: `python start.py 8080 --no-browser`
 Nur Python-Standardbibliothek; für Zertifikate/DKIM wird `openssl` benötigt.
-Einstellungen und Zertifikate liegen in `.netcuptool/` (API-Key nur, wenn der Haken gesetzt ist).
-Tabs: Settings · Zonendatei · DKIM/SPF/BIMI · CAA · Zertifikate (DNS-01) · Records · Zonendatei-Export · Logs
+
+Daten in `.netcuptool/`: `.env` (Einstellungen), `domains.json` (Domains, API-Art; Keys nur mit Haken „Keys speichern“),
+`certs/`, `acme/`, `dkim/`, `backups/<domain>/` (Zonen-Backups), `tasks.json` (Aufgaben), `state/` (Schnappschüsse, Ereignisse, Läufe).
+
+Tabs: Settings · Zonendatei · DKIM/SPF/BIMI · CAA · Zertifikate · Records · Zonendatei-Export · Mailserver · Sicherheit · Aufgaben · Logs · Wiki
+
+Neu:
+- **Sicherheit** (Tab 9): Best-Practice-Prüfung der Records (SPF, DMARC, DKIM, MX, CAA, CNAME/Hygiene, optional DNSSEC/hängende CNAMEs live) mit Schweregrad schwerwiegend/mittel/leicht und Note A–E.
+- **API-TLS prüfen** (Einstellungen) und als Aufgabe „API-TLS-Zertifikat prüfen“: meldet, ob das API-Zertifikat jetzt gültig ist.
+- **Cron-Zeitplan** für Aufgaben (5 Felder, Kürzel wie @daily, mindestens alle 5 Minuten).
+- Mailserver-Prüfung läuft jetzt auch mit LibreSSL (macOS).
+
+## Docker
+```
+cp .env.example .env      # Passwort und ggf. erlaubte Hostnamen eintragen
+docker compose up -d --build
+```
+Aufruf: http://127.0.0.1:8080 (Port in der `.env`). Persistente Daten liegen in `./data` (= `.netcuptool`: Einstellungen, Zertifikate, Backups, Aufgaben, Zustand) – diesen Ordner sichern; er enthält private Schlüssel und ggf. API-Keys.
+- Standardmäßig ist der Port nur auf dem Docker-Host erreichbar (`127.0.0.1:…`). Fürs LAN `ports` auf `"8080:8080"` ändern, `NETCUPTOOL_PASSWORD` setzen und die genutzte IP/den Hostnamen in `NETCUPTOOL_ALLOWED_HOSTS` eintragen. Mit Passwort fragt der Browser per HTTP-Basic-Login (nur über HTTPS/Reverse-Proxy oder vertrauenswürdiges Netz verwenden).
+- Geplante Aufgaben laufen im Container dauerhaft; dafür in den Einstellungen „Keys speichern“ aktivieren. Cron-Zeiten gelten in der Zeitzone `TZ`.
+- Ohne Docker unverändert: `python start.py [Port] [--no-browser]` (optional `--bind=0.0.0.0`).
+
+**DynDNS** (Aufgabenart „DynDNS“): hält A- (optional AAAA-)Records für `@` und weitere Hostnamen mit der öffentlichen IP synchron – bei jedem Lauf oder nur bei IP-Änderung. Die IP wird per HTTPS bei ipify/icanhazip/ident.me (oder eigener URL) ermittelt.

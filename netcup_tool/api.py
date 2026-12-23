@@ -2,7 +2,7 @@
 import base64
 import time
 
-from . import acme, caa, mailauth, mailcheck, schedule, state
+from . import acme, apitls, dyndns, caa, mailauth, mailcheck, schedule, security, state
 from .backends import apply_changes, opened
 from .common import clean_domain, domain_hint
 from .config import (APP, ACME_CAS, DATA_DIR, DEFAULT_TTL, SUPPORTED, acme_settings, ca_info, ensure_dirs,
@@ -349,6 +349,11 @@ ROUTES = {
     "/api/cert_start": (acme.api_cert_start, None), "/api/cert_status": (acme.api_cert_status, None),
     "/api/cert_list": (acme.api_cert_list, None), "/api/cert_export": (acme.api_cert_export, "Zertifikat exportieren"),
     "/api/mail_tls": (mailcheck.api_mail_tls, "Mailserver prüfen"),
+    "/api/api_tls": (apitls.api_api_tls, "API-TLS-Zertifikat prüfen"),
+    "/api/security_check": (security.api_security_check, "Sicherheitsprüfung"),
+    "/api/dyndns_ip": (dyndns.api_dyndns_ip, "Öffentliche IP ermitteln"),
+    "/api/dyndns_now": (dyndns.api_dyndns_now, "DynDNS-Update"),
+    "/api/cron_preview": (schedule.api_cron_preview, None),
     "/api/sched_list": (schedule.api_sched_list, None), "/api/sched_save": (schedule.api_sched_save, None),
     "/api/sched_delete": (schedule.api_sched_delete, None), "/api/sched_run": (schedule.api_sched_run, None),
     "/api/sched_preview": (schedule.api_sched_preview, "Lebensdauer-Vorschau"), "/api/events_clear": (schedule.api_events_clear, None),
