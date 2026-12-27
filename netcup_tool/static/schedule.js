@@ -33,7 +33,7 @@
     if (m === 'cron') cronPreview();
   }
   function dynParams() {
-    return {hosts: $('sc_dhosts').value, ttl: $('sc_dttl').value, mode: $('sc_dmode').value, ipv6: $('sc_dv6').checked, verify: $('sc_dverify').checked, ip_url: $('sc_durl').value.trim()};
+    return {hosts: $('sc_dhosts').value, ttl: $('sc_dttl').value, mode: $('sc_dmode').value, ipv6: $('sc_dv6').checked, verify: $('sc_dverify').checked, ip_url: $('sc_durl').value.trim(), ip_service: $('sc_dsvc').value};
   }
   let cronTimer = null;
   function cronPreview() {
@@ -84,7 +84,7 @@
     $('sc_kind').value = t ? t.kind : 'zone_backup'; $('sc_kind').disabled = !!t;
     if (t) $('sc_domain').value = t.domain; else if (NT.profiles[$('domain').value.trim()]) $('sc_domain').value = $('domain').value.trim();
     $('sc_name').value = t ? t.name : ''; $('sc_enabled').checked = t ? t.enabled : true;
-    $('sc_dhosts').value = (p.hosts || ['@']).join(', '); $('sc_dttl').value = p.ttl || 300; $('sc_dmode').value = p.mode || 'on_change'; $('sc_dv6').checked = !!p.ipv6; $('sc_dverify').checked = !!p.verify; $('sc_durl').value = p.ip_url || '';
+    $('sc_dhosts').value = (p.hosts || ['@']).join(', '); $('sc_dttl').value = p.ttl || 300; $('sc_dmode').value = p.mode || 'on_change'; $('sc_dv6').checked = !!p.ipv6; $('sc_dverify').checked = !!p.verify; $('sc_durl').value = p.ip_url || ''; $('sc_dsvc').value = p.ip_service || 'ipify'; $('sc_durl').classList.toggle('hidden', $('sc_dsvc').value !== 'custom');
     $('sc_cron').value = s.cron || '0 3 * * *'; $('sc_minsev').value = p.min_sev || 'low'; $('sc_seclive').checked = !!p.live;
     $('sc_mode').value = s.mode; $('sc_every').value = s.every || 6; $('sc_unit').value = s.unit || 'hours'; $('sc_time').value = s.time || '03:00'; $('sc_wday').value = s.weekday || 0;
     $('sc_detect').checked = p.detect_changes !== false;
@@ -148,8 +148,9 @@
   [['alle 15 Min', '*/15 * * * *'], ['stündlich', '0 * * * *'], ['täglich 03:00', '0 3 * * *'], ['Mo–Fr 06:30', '30 6 * * 1-5'], ['sonntags 04:00', '0 4 * * 0'], ['monatlich am 1.', '0 2 1 * *']]
     .forEach(([t, v]) => $('sc_cronChips').append(el('button', {class: 'tchip', type: 'button', onclick: () => { $('sc_cron').value = v; cronPreview(); }}, t + ' · ' + v)));
   $('sc_cron').addEventListener('input', cronPreview);
+  $('sc_dsvc').addEventListener('change', () => $('sc_durl').classList.toggle('hidden', $('sc_dsvc').value !== 'custom'));
   $('sc_dip').addEventListener('click', NT.guard(async () => {
-    const d = await NT.api('dyndns_ip', {ip_url: $('sc_durl').value.trim()}, false);
+    const d = await NT.api('dyndns_ip', {ip_url: $('sc_durl').value.trim(), ip_service: $('sc_dsvc').value}, false);
     $('sc_dout').textContent = `Öffentliche IPv4: ${d.ipv4}` + (d.ipv6 ? ` · IPv6: ${d.ipv6}` : ' · keine IPv6 erreichbar');
   }));
   $('sc_dnow').addEventListener('click', NT.guard(async () => {

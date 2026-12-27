@@ -11,7 +11,7 @@ def issue(level, text):
 
 def txt_text(r):
     rd = str(r["rdata"]).strip()
-    return norm_txt(rd) if rd.startswith('"') else rd
+    return norm_txt(rd)
 
 
 def parse_tags(text):

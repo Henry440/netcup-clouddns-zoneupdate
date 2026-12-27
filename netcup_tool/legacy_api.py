@@ -69,22 +69,43 @@ class LegacyBackend:
         return legacy_call(action, {"customernumber": self.c["customernumber"], "apikey": self.c["apikey"],
                                     "apisessionid": self.sid, **extra})
 
+    def zone_ttl(self):
+        """Die Legacy-API kennt keine TTL pro Eintrag, nur die der Zone (infoDnsZone)."""
+        try:
+            return int(str(self.call("infoDnsZone", {"domainname": self.domain}).get("ttl") or "").strip())
+        except (NetcupError, ValueError):
+            return None
+
+    @staticmethod
+    def rdata_of(t, prio, dest):
+        d = " ".join(dest.split())
+        if t == "MX":
+            return f"{prio} {dest}"
+        if t == "SRV":   # netcup liefert SRV im Ziel bereits vollständig: "Priorität Gewicht Port Ziel"
+            tok = d.split(" ")
+            return d if len(tok) >= 4 and tok[0].isdigit() else f"{prio} {d}"
+        if t == "TXT":   # einheitlich in Zonendatei-Schreibweise (eindeutig, auch wenn der Text selbst " enthält)
+            return txt_rdata(dest)
+        return dest
+
     def load(self):
         recs = self.call("infoDnsRecords", {"domainname": self.domain}).get("dnsrecords") or []
+        ttl = self.zone_ttl()
         out = []
         for e in recs:
             t, host = str(e.get("type", "")).upper(), str(e.get("hostname", ""))
             prio, dest = str(e.get("priority") or "0"), str(e.get("destination", ""))
-            out.append({"name": host, "type": t, "ttl": None,
-                        "rdata": f"{prio} {dest}" if t in ("MX", "SRV") else dest,
+            out.append({"name": host, "type": t, "ttl": ttl,
+                        "rdata": self.rdata_of(t, prio, dest),
                         "immutable": t in ("NS", "SOA") and host == "@",
                         "id": e.get("id"), "prio": prio, "dest": dest})
-        return out, "Legacy-API, TTL wird pro Zone gesetzt und nicht verglichen"
+        return out, ("Legacy-API: Die TTL gilt für die ganze Zone" + (f" ({ttl} s)" if ttl else "")
+                     + " und kann pro Eintrag weder gelesen noch gesetzt werden – sie wird nicht verglichen")
 
     def variants(self, r):
         rd, t = r["rdata"], r["type"]
-        if t == "TXT":  # Legacy erwartet i. d. R. rohen Text; quotiert als Fallback
-            raw = norm_txt(rd) if rd.startswith('"') else rd
+        if t == "TXT":  # Legacy erwartet rohen Text (netcup setzt die Anführungszeichen selbst); quotiert als Fallback
+            raw = norm_txt(rd)
             return list(dict.fromkeys([raw, txt_rdata(raw)]))
         if t in ("CNAME", "NS", "MX", "SRV") and rd.endswith("."):
             return [rd, rd.rstrip(".")]
@@ -96,7 +117,12 @@ class LegacyBackend:
         for r, n in creates:
             v = self.variants(r)
             rd = v[min(n, len(v) - 1)]
-            prio, dest = rd.split(" ", 1) if r["type"] in ("MX", "SRV") and " " in rd else ("0", rd)
+            if r["type"] == "SRV" and len(rd.split()) >= 4:
+                prio, dest = rd.split()[0], " ".join(rd.split())      # Ziel = "Priorität Gewicht Port Ziel"
+            elif r["type"] == "MX" and " " in rd:
+                prio, dest = rd.split(" ", 1)
+            else:
+                prio, dest = "0", rd
             records.append({"id": "", "hostname": r["hostname"], "type": r["type"], "priority": prio,
                             "destination": dest, "deleterecord": False, "state": "yes"})
         self.call("updateDnsRecords", {"domainname": self.domain, "dnsrecordset": {"dnsrecords": records}})

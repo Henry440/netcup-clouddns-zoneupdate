@@ -10,15 +10,29 @@ from .config import DATA_DIR, write_private
 from .errors import UserError
 from .records import HOST_RE, normalize_record
 
-SOURCES = {4: ["https://api4.ipify.org", "https://ipv4.icanhazip.com", "https://v4.ident.me"],
-           6: ["https://api6.ipify.org", "https://ipv6.icanhazip.com", "https://v6.ident.me"]}
+# Feste, kostenlose Dienste (kein Konto/Key nötig), jeweils reine IPv4- bzw. IPv6-Endpunkte
+SERVICES = {"ipify": ("ipify.org", "https://api4.ipify.org", "https://api6.ipify.org"),
+            "icanhazip": ("icanhazip.com (Cloudflare)", "https://ipv4.icanhazip.com", "https://ipv6.icanhazip.com"),
+            "ident": ("ident.me", "https://v4.ident.me", "https://v6.ident.me")}
+DEFAULT_SERVICE = "ipify"
 STATE_DIR = DATA_DIR / "state"
 
 
-def detect_ip(version, extra_url=""):
-    """Öffentliche IP über externe HTTPS-Dienste ermitteln (erster brauchbarer Treffer)."""
+def _urls(version, service, extra_url=""):
+    if service == "custom" and extra_url:
+        return [extra_url]
+    if service in SERVICES:
+        first = [SERVICES[service][1 if version == 4 else 2]]
+    else:
+        first = []
+    allv = [v[1 if version == 4 else 2] for v in SERVICES.values()]
+    return first + [u for u in allv if u not in first] if service in ("auto", "") else first
+
+
+def detect_ip(version, extra_url="", service=DEFAULT_SERVICE):
+    """Öffentliche IP über einen festen kostenlosen Dienst ermitteln („auto“ probiert alle der Reihe nach)."""
     errs = []
-    for url in ([extra_url] if extra_url else []) + SOURCES[version]:
+    for url in _urls(version, service, extra_url):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "netcup-tool-dyndns"})
             with urllib.request.urlopen(req, timeout=10) as r:
@@ -52,9 +66,12 @@ def validate_params(p):
     mode = p.get("mode", "on_change")
     if mode not in ("on_change", "always"):
         raise UserError("Unbekannter DynDNS-Modus.")
+    service = p.get("ip_service") or DEFAULT_SERVICE
+    if service not in SERVICES and service not in ("auto", "custom"):
+        raise UserError("Unbekannter IP-Dienst.")
     url = str(p.get("ip_url") or "").strip()
-    if url and not url.startswith("https://"):
-        raise UserError("Die IP-Abfrage-URL muss mit https:// beginnen.")
+    if service == "custom" and not url.startswith("https://"):
+        raise UserError("Die eigene IP-Abfrage-URL muss mit https:// beginnen.")
     try:
         ttl = int(p.get("ttl") or 300)
     except (TypeError, ValueError):
@@ -62,7 +79,7 @@ def validate_params(p):
     if not 60 <= ttl <= 604800:
         raise UserError("TTL für DynDNS: 60–604800 Sekunden.")
     return {"hosts": clean_hosts(p.get("hosts")), "mode": mode, "ipv6": bool(p.get("ipv6", False)), "ttl": ttl,
-            "ip_url": url, "verify": bool(p.get("verify", False))}
+            "ip_url": url, "ip_service": service, "verify": bool(p.get("verify", False))}
 
 
 def _state(domain):
@@ -80,9 +97,10 @@ def _save(domain, st):
 def run(task, c):
     """→ (status, Text, Details)"""
     domain, p = task["domain"], task["params"]
-    want = {"A": detect_ip(4, p.get("ip_url", ""))}
+    svc = p.get("ip_service") or DEFAULT_SERVICE
+    want = {"A": detect_ip(4, p.get("ip_url", ""), svc)}
     if p.get("ipv6"):
-        want["AAAA"] = detect_ip(6)
+        want["AAAA"] = detect_ip(6, "", "auto" if svc == "custom" else svc)
     st = _state(domain)
     last = st.get("last", {})
     key = lambda: "|".join(p["hosts"])
@@ -127,9 +145,10 @@ def run(task, c):
 
 def api_dyndns_ip(payload):
     """Aktuelle öffentliche IP anzeigen (Hilfe im Formular)."""
-    out = {"ipv4": detect_ip(4, str(payload.get("ip_url") or ""))}
+    svc = payload.get("ip_service") or DEFAULT_SERVICE
+    out = {"ipv4": detect_ip(4, str(payload.get("ip_url") or ""), svc)}
     try:
-        out["ipv6"] = detect_ip(6)
+        out["ipv6"] = detect_ip(6, "", "auto" if svc == "custom" else svc)
     except UserError:
         out["ipv6"] = ""
     return out

@@ -97,7 +97,14 @@ def check_record(n):
     return ""
 
 
+TXT_QUOTED = re.compile(r'\s*(?:"(?:[^"\\]|\\.)*"\s*)+')
+
+
 def norm_txt(rdata):
+    """Entfernt die Zonendatei-Quotierung ("..." "..." → zusammengesetzter Rohtext). Nur wenn der GANZE Wert
+    aus quotierten Blöcken besteht; ein Rohtext, der selbst " enthält oder damit beginnt, bleibt unverändert."""
+    if not TXT_QUOTED.fullmatch(rdata):
+        return rdata
     parts = re.findall(r'"((?:[^"\\]|\\.)*)"', rdata)
     return "".join(re.sub(r"\\(.)", r"\1", p) for p in parts)
 
@@ -106,7 +113,7 @@ def norm(rtype, rdata):
     """Normalisiert rdata für Vergleiche (Quotes, Trailing-Dot, Groß/Klein)."""
     s = str(rdata).strip()
     if rtype == "TXT":
-        return norm_txt(s) if s.startswith('"') else s
+        return norm_txt(s)
     s = " ".join(s.split())
     return s if rtype == "CAA" else s.lower().rstrip(".")
 

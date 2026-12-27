@@ -345,7 +345,9 @@
       </div>
       <label class="chk"><input type="checkbox" id="sc_dv6"><span>Zusätzlich IPv6 (AAAA-Record)</span></label>
       <label class="chk"><input type="checkbox" id="sc_dverify"><span>Auch im Modus „nur bei Änderung“ die Zone gegenprüfen (1 API-Anfrage je Lauf; repariert manuell geänderte Records)</span></label>
-      <label for="sc_durl">Eigener IP-Abfragedienst (optional, https://…, liefert die IP als Text)</label><input id="sc_durl" placeholder="https://…" autocomplete="off" spellcheck="false">
+      <label for="sc_dsvc">Dienst zur IP-Ermittlung (kostenlos, ohne Konto)</label>
+      <select id="sc_dsvc"><option value="ipify">ipify.org (Standard)</option><option value="icanhazip">icanhazip.com (Cloudflare)</option><option value="ident">ident.me</option><option value="auto">Automatisch (alle der Reihe nach)</option><option value="custom">Eigene URL …</option></select>
+      <input id="sc_durl" class="hidden" placeholder="https://… (liefert die IP als Text)" autocomplete="off" spellcheck="false">
       <div class="row"><button class="sec small" type="button" id="sc_dip">Aktuelle öffentliche IP anzeigen</button><button class="sec small" type="button" id="sc_dnow">Jetzt einmalig aktualisieren</button></div>
       <div id="sc_dout" class="small"></div>
       <div class="small">Pflegt je Hostname genau einen A- (und optional AAAA-)Record auf die öffentliche IP dieses Rechners/Netzes. Die IP wird bei externen HTTPS-Diensten (ipify, icanhazip, ident.me) erfragt. Der Container/Rechner muss dafür ins Internet können.</div></div>
