@@ -28,7 +28,6 @@ jobs:
       - name: Image bauen und in die Forgejo-Registry pushen
         env:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
-          DOCKER_HOST: tcp://docker:2375
         run: |
           set -eu
 
