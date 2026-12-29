@@ -12,14 +12,10 @@ permissions:
 
 jobs:
   build:
-    # Label des Forgejo Runners; der Runner muss Docker-Zugriff haben
-    # (Docker-in-Docker oder container.docker_host: automount).
     runs-on: docker
     container:
-      # Enthält Docker CLI; git/node werden für actions/checkout nachinstalliert.
-      image: docker:27-cli
-      volumes:
-        - /var/run/docker.sock:/var/run/docker.sock
+      image: docker:29-cli
+      options: "-v /var/run/docker.sock:/var/run/docker.sock"
     steps:
       - name: git und node installieren
         run: apk add --no-cache git nodejs
