@@ -18,6 +18,8 @@ jobs:
     container:
       # Enthält Docker CLI; git/node werden für actions/checkout nachinstalliert.
       image: docker:27-cli
+      volumes:
+        - /var/run/docker.sock:/var/run/docker.sock
     steps:
       - name: git und node installieren
         run: apk add --no-cache git nodejs
