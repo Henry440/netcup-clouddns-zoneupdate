@@ -1,0 +1,13 @@
+# Nicht in den Build-Kontext aufnehmen (enthält Secrets, Git-Historie, lokale Daten)
+.git
+.gitignore
+.netcuptool
+data
+.env
+.env.*
+__pycache__
+*.py[cod]
+.venv
+venv
+.DS_Store
+docker-compose.yml

@@ -1,0 +1,62 @@
+name: Container-Image bauen
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    # Label des Forgejo Runners; der Runner muss Docker-Zugriff haben
+    # (Docker-in-Docker oder container.docker_host: automount).
+    runs-on: localrunner01
+    container:
+      # Enthält Docker CLI; git/node werden für actions/checkout nachinstalliert.
+      image: docker:27-cli
+    steps:
+      - name: git und node installieren
+        run: apk add --no-cache git nodejs
+
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+
+      - name: Image bauen und in die Forgejo-Registry pushen
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          set -eu
+
+          if [ -z "${REGISTRY_TOKEN:-}" ]; then
+            echo "Secret REGISTRY_TOKEN fehlt (Access Token mit Package-Schreibrecht)." >&2
+            exit 1
+          fi
+
+          # Registry = Host der Forgejo-Instanz, z. B. git.example.com
+          REGISTRY="${GITHUB_SERVER_URL#*://}"
+          REGISTRY="${REGISTRY%/}"
+          IMAGE="$(printf '%s/%s' "$REGISTRY" "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
+
+          TAGS="$IMAGE:sha-$SHORT_SHA"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            TAGS="$TAGS $IMAGE:$GITHUB_REF_NAME"
+          elif [ "${GITHUB_REF_NAME:-}" = "main" ]; then
+            TAGS="$TAGS $IMAGE:latest"
+          fi
+
+          printf '%s' "$REGISTRY_TOKEN" | docker login "$REGISTRY" -u "$GITHUB_ACTOR" --password-stdin
+
+          set --
+          for tag in $TAGS; do
+            set -- "$@" -t "$tag"
+          done
+          docker build "$@" .
+
+          for tag in $TAGS; do
+            docker push "$tag"
+          done

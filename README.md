@@ -25,4 +25,18 @@ Aufruf: http://127.0.0.1:8080 (Port in der `.env`). Persistente Daten liegen in 
 - Geplante Aufgaben laufen im Container dauerhaft; dafür in den Einstellungen „Keys speichern“ aktivieren. Cron-Zeiten gelten in der Zeitzone `TZ`.
 - Ohne Docker unverändert: `python start.py [Port] [--no-browser]` (optional `--bind=0.0.0.0`).
 
+## Forgejo: automatischer Container-Build
+Der Workflow `.forgejo/workflows/build-container.yml` baut bei jedem Push auf `main`, bei Tags `v*` (und manuell) das Image und pusht es in die Container Registry der Forgejo-Instanz:
+`<forgejo-host>/<owner>/netcup-clouddns-zoneupdate`. Tags: `latest` (nur `main`), `sha-<kurzsha>` und bei Git-Tags der Tag-Name.
+
+Voraussetzungen:
+- Forgejo Runner mit Label `docker` und Docker-Zugriff (Docker-in-Docker oder `container.docker_host: automount`).
+- Repo-Secret `REGISTRY_TOKEN`: Forgejo Access Token des pushenden Benutzers mit Package-Schreibrecht (`write:package`).
+- Ältere Forgejo-Versionen lesen Workflows nur aus `.gitea/workflows/` – Datei dorthin kopieren.
+
+Image-Name z. B. in `docker-compose.yml` statt `build: .`:
+```yaml
+image: git.example.com/<owner>/netcup-clouddns-zoneupdate:latest
+```
+
 **DynDNS** (Aufgabenart „DynDNS“): hält A- (optional AAAA-)Records für `@` und weitere Hostnamen mit der öffentlichen IP synchron – bei jedem Lauf oder nur bei IP-Änderung. Die IP wird per HTTPS bei ipify/icanhazip/ident.me (oder eigener URL) ermittelt.
