@@ -23,7 +23,7 @@
   }
   async function run() {
     const dom = $('domain').value.trim();
-    if (!dom) throw new Error('Bitte oben die Domain eintragen.');
+    if (!dom) throw new Error('Bitte in der Seitenleiste die Domain eintragen.');
     const ports = [...$('mt_ports').querySelectorAll('input:checked')].map(i => i.value);
     $('mt_out').replaceChildren(el('div', {class: 'small'}, 'Prüfe … (kann bei gesperrten Ports bis zu 8 s je Verbindung dauern)'));
     const d = await NT.api('mail_tls', {domain: dom, hosts: $('mt_hosts').value, ports: ports}, false);

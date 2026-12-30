@@ -56,7 +56,7 @@
       const upd = () => { r.action = act.value; val.classList.toggle('hidden', act.value === 'delete'); };
       act.addEventListener('change', upd); upd();
       const days = inp('after_days', 'Tage'); days.type = 'number'; days.min = 0; days.style.maxWidth = '90px';
-      return el('div', {class: 'rrow', style: 'grid-template-columns:1fr 1fr'},
+      return el('div', {class: 'rrow cols-2'},
         el('div', {}, el('label', {}, 'Name (z. B. test*, *.dev)'), inp('name', '*')), el('div', {}, el('label', {}, 'Typ'), type),
         el('div', {style: 'grid-column:1/-1'}, el('label', {}, 'Wert enthält (Platzhalter *)'), inp('rdata', '*')),
         el('div', {}, el('label', {}, 'nach … Tagen'), days), el('div', {}, el('label', {}, 'Aktion'), act),

@@ -29,14 +29,14 @@
     $('domList').replaceChildren(...names.map(n => NT.el('option', {value: n})));
     const rows = names.map(n => {
       const p = NT.profiles[n];
-      return NT.el('div', {class: 'rrow' + (n === cur ? ' new' : ''), style: 'grid-template-columns:1fr auto;align-items:center'},
+      return NT.el('div', {class: 'rrow dom-row' + (n === cur ? ' new' : '')},
         NT.el('div', {}, NT.el('b', {}, n), ' ', NT.el('span', {class: 'chip ' + (p.api === 'legacy' ? 'warn' : 'ok')}, LABEL[p.api] || p.api),
           NT.el('span', {class: 'small'}, ' ' + (p.apikey ? '· Key vorhanden' : '· Key fehlt (bitte eintragen)'))),
         NT.el('div', {class: 'f-act'},
           n === cur ? NT.el('span', {class: 'small st-ok'}, 'aktiv') : NT.el('button', {class: 'sec small', onclick: () => switchDomain(n)}, 'Wählen'),
           NT.el('button', {class: 'sec small', title: 'Aus der Liste entfernen', onclick: NT.guard(() => removeDomain(n))}, '✕')));
     });
-    $('domTable').replaceChildren(...(rows.length ? rows : [NT.el('div', {class: 'small'}, 'Noch keine Domain gespeichert – oben eine Domain eintragen.')]));
+    $('domTable').replaceChildren(...(rows.length ? rows : [NT.el('div', {class: 'small'}, 'Noch keine Domain gespeichert – in der Seitenleiste eine Domain eintragen.')]));
   }
   async function loadAcmeInfo() {
     try { NT.acmeInfo = await NT.api('acme_info', NT.acmeSettings(), false); } catch (e) { NT.acmeInfo = {}; }

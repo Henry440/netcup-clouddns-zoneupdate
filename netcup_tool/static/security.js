@@ -38,7 +38,7 @@
   }
   async function run() {
     const dom = $('domain').value.trim();
-    if (!dom) throw new Error('Bitte oben die Domain eintragen.');
+    if (!dom) throw new Error('Bitte in der Seitenleiste die Domain eintragen.');
     const src = document.querySelector('input[name=sec_src]:checked').value;
     if (src === 'table' && !NT.rows.length) throw new Error('Tab „Records“ ist leer – dort zuerst die Zone laden oder „Frisch von netcup laden“ wählen.');
     $('sec_out').replaceChildren(el('div', {class: 'small'}, 'Prüfe …'));

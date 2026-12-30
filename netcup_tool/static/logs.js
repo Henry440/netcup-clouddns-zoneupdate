@@ -26,10 +26,9 @@
   function badge(list) {
     const running = list.filter(t => t.state === 'running').length;
     const errs = entries.filter(e => e.level === 'error').length - seenErr;
-    const b = $('logBadge');
-    b.classList.toggle('hidden', !(running || (errs > 0 && NT.tab !== 'logs')));
-    b.className = 'badge' + (running ? ' run' : '');
-    b.textContent = running ? '⏳ ' + running : String(errs);
+    const b = $('logBadge'), show = running || (errs > 0 && NT.tab !== 'logs');
+    b.className = 'badge' + (running ? ' run' : '') + (show ? '' : ' hidden');
+    b.textContent = show ? (running ? '⏳ ' + running : String(errs)) : '';
   }
   async function tick() {
     try {

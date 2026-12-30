@@ -40,7 +40,7 @@
       const tagHelp = () => NT.help('caa_' + tag.value);
       const tagLabel = el('label', {}, 'Tag ', NT.help('caa_' + r.tag));
       tag.addEventListener('change', () => { tagLabel.lastChild.replaceWith(tagHelp()); });
-      return el('div', {class: 'rrow', style: 'grid-template-columns:1fr 1fr;'},
+      return el('div', {class: 'rrow cols-2'},
         el('div', {}, el('label', {}, 'Host'), host), el('div', {}, el('label', {}, 'Flag ', NT.help('caa_flag')), flags),
         el('div', {}, tagLabel, tag), el('div', {style: 'grid-column:1/-1'}, el('label', {}, 'Wert ', NT.help('caa_accounturi')), value), tagInfo,
         el('div', {class: 'rerr small st-err', style: 'grid-column:1/-1'}, ''),
@@ -74,6 +74,6 @@
     });
     NT.setRows(NT.rows.filter(r => r.type !== 'CAA' || r.immutable).concat(next));
     dirty = false;
-    NT.toast(`${next.length} CAA-Einträge ins Record-Set übernommen. Mit „Übertragen“ (oben) werden sie zu netcup geschrieben.`, 'ok');
+    NT.toast(`${next.length} CAA-Einträge ins Record-Set übernommen. Mit „Übertragen“ (Seitenleiste) werden sie zu netcup geschrieben.`, 'ok');
   }));
 })();

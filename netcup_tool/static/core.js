@@ -55,15 +55,48 @@ const NT = {
     ['hLoad', 'hApply', 'rLoad', 'rApply', 'rVerify', 'x_load', 'btnTest', 'btnMergeApply'].forEach(id => { if ($(id)) $(id).disabled = on; });
   },
 
+  /* ---- Navigation (auf schmalen Fenstern als ausklappbares Menü) ---- */
+  openNav() {
+    const sb = $('sidebar');
+    sb.classList.add('open'); sb.inert = false;
+    $('navBackdrop').classList.remove('hidden');
+    $('navToggle').setAttribute('aria-expanded', 'true');
+    document.body.classList.add('nav-open');
+    const active = sb.querySelector('#tabs button.on') || sb.querySelector('#tabs button');
+    if (active) active.focus();
+  },
+  closeNav(restoreFocus) {
+    const sb = $('sidebar'), mobile = window.matchMedia('(max-width: 960px)').matches, wasOpen = sb.classList.contains('open');
+    sb.classList.remove('open');
+    $('navBackdrop').classList.add('hidden');
+    $('navToggle').setAttribute('aria-expanded', 'false');
+    document.body.classList.remove('nav-open');
+    if (mobile) sb.inert = true;
+    if (restoreFocus && wasOpen) $('navToggle').focus();
+  },
+  syncNav() {
+    const sb = $('sidebar'), mobile = window.matchMedia('(max-width: 960px)').matches;
+    if (mobile) { if (!sb.classList.contains('open')) sb.inert = true; return; }
+    sb.inert = false; sb.classList.remove('open');
+    $('navBackdrop').classList.add('hidden');
+    $('navToggle').setAttribute('aria-expanded', 'false');
+    document.body.classList.remove('nav-open');
+  },
+
   /* ---- Tabs ---- */
   showTab(name) {
     if (!$('tab-' + name)) name = 'settings';
     document.querySelectorAll('.tab').forEach(s => s.classList.toggle('on', s.id === 'tab-' + name));
-    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+    document.querySelectorAll('#tabs button').forEach(b => {
+      const on = b.dataset.tab === name;
+      b.classList.toggle('on', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
     history.replaceState(null, '', '#' + name);
     NT.tab = name;
     NT.emit('tab', name); NT.emit('tab:' + name);
     window.scrollTo(0, 0);
+    if ($('sidebar').classList.contains('open')) NT.closeNav(false);
   },
 
   /* ---- Record-Set ---- */
@@ -156,6 +189,13 @@ const NT = {
 
   start() {
     document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => NT.showTab(b.dataset.tab)));
+    const sb = $('sidebar');
+    $('navToggle').addEventListener('click', () => sb.classList.contains('open') ? NT.closeNav(true) : NT.openNav());
+    $('navClose').addEventListener('click', () => NT.closeNav(true));
+    $('navBackdrop').addEventListener('click', () => NT.closeNav(true));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && sb.classList.contains('open')) NT.closeNav(true); });
+    window.matchMedia('(max-width: 960px)').addEventListener('change', NT.syncNav);
+    NT.syncNav();
     $('hLoad').addEventListener('click', NT.guard(async () => { await NT.loadRecords(); }));
     $('hApply').addEventListener('click', NT.guard(() => NT.applyChanges()));
     window.addEventListener('beforeunload', e => { if (NT.pending()) { e.preventDefault(); e.returnValue = ''; } });

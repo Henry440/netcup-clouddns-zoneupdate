@@ -3,36 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light">
 <title>netcup DNS-Tool</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header>
-  <h1>netcup DNS-Tool</h1>
-  <div class="hdr">
-    <input id="domain" list="domList" placeholder="Domain, z. B. beispiel.de" autocomplete="off" spellcheck="false" aria-label="Domain">
-    <datalist id="domList"></datalist><span id="apiBadge" class="chip" title="API dieser Domain"></span>
-    <button id="hLoad" class="blue">Records laden</button>
-    <span id="dirty"></span>
-    <button id="hApply" class="hidden">Übertragen</button>
+<a class="skip-link" href="#content">Zum Inhalt springen</a>
+<div class="app">
+<aside id="sidebar" class="sidebar" aria-label="Steuerung und Navigation">
+  <div class="sidebar-top">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">n</span>
+      <div>
+        <h1>netcup DNS-Tool</h1>
+        <span class="brand-sub">Zonen &amp; Zertifikate</span>
+      </div>
+    </div>
+    <button type="button" id="navClose" class="icon-btn sidebar-close" aria-label="Navigation schließen">✕</button>
   </div>
-  <nav id="tabs">
-    <button data-tab="settings">1 Einstellungen</button>
-    <button data-tab="zone">2 Zonendatei</button>
-    <button data-tab="mail">3 Mail-Auth</button>
-    <button data-tab="caa">4 CAA</button>
-    <button data-tab="certs">5 Zertifikate</button>
-    <button data-tab="records">6 Records</button>
-    <button data-tab="export">7 Zone erzeugen</button>
-    <button data-tab="mailtls">8 Mailserver</button>
-    <button data-tab="security">9 Sicherheit</button>
-    <button data-tab="tasks">10 Aufgaben</button>
-    <button data-tab="logs">11 Logs <span id="logBadge" class="badge hidden"></span></button>
-    <button data-tab="wiki">12 Wiki</button>
+  <div class="domain-box">
+    <label for="domain">Aktive Domain</label>
+    <input id="domain" list="domList" placeholder="z. B. beispiel.de" autocomplete="off" spellcheck="false">
+    <datalist id="domList"></datalist>
+    <div class="domain-meta">
+      <span id="apiBadge" class="chip" title="API dieser Domain"></span>
+      <span id="dirty"></span>
+    </div>
+    <div class="domain-actions">
+      <button type="button" id="hLoad" class="blue">Records laden</button>
+      <button type="button" id="hApply" class="apply hidden">Übertragen</button>
+    </div>
+  </div>
+  <nav id="tabs" aria-label="Bereiche">
+    <button type="button" data-tab="settings"><span class="nav-num">01</span><span class="nav-label">Einstellungen</span></button>
+    <button type="button" data-tab="zone"><span class="nav-num">02</span><span class="nav-label">Zonendatei</span></button>
+    <button type="button" data-tab="mail"><span class="nav-num">03</span><span class="nav-label">Mail-Auth</span></button>
+    <button type="button" data-tab="caa"><span class="nav-num">04</span><span class="nav-label">CAA</span></button>
+    <button type="button" data-tab="certs"><span class="nav-num">05</span><span class="nav-label">Zertifikate</span></button>
+    <button type="button" data-tab="records"><span class="nav-num">06</span><span class="nav-label">Records</span></button>
+    <button type="button" data-tab="export"><span class="nav-num">07</span><span class="nav-label">Zone erzeugen</span></button>
+    <button type="button" data-tab="mailtls"><span class="nav-num">08</span><span class="nav-label">Mailserver</span></button>
+    <button type="button" data-tab="security"><span class="nav-num">09</span><span class="nav-label">Sicherheit</span></button>
+    <button type="button" data-tab="tasks"><span class="nav-num">10</span><span class="nav-label">Aufgaben</span></button>
+    <button type="button" data-tab="logs"><span class="nav-num">11</span><span class="nav-label">Logs</span><span id="logBadge" class="badge hidden"></span></button>
+    <button type="button" data-tab="wiki"><span class="nav-num">12</span><span class="nav-label">Wiki</span></button>
   </nav>
-</header>
-<main>
+  <div class="sidebar-foot">Lokale Verwaltung</div>
+</aside>
+<div id="navBackdrop" class="nav-backdrop hidden"></div>
+<div class="workspace">
+  <div class="mobile-bar">
+    <button type="button" id="navToggle" class="icon-btn" aria-label="Navigation öffnen" aria-controls="sidebar" aria-expanded="false"><span aria-hidden="true">☰</span></button>
+    <span class="mobile-brand">netcup DNS-Tool</span>
+  </div>
+  <main id="content">
 
 <!-- 1 Einstellungen -->
 <section class="tab" id="tab-settings">
@@ -47,7 +71,7 @@
   </div>
   <div class="panel">
     <h3 style="margin-top:0">Domains <span data-wiki="multidomain"></span></h3>
-    <p class="small">Jede Domain hat ihren eigenen Zugang (API-Art, Kundennummer, Key). Die aktive Domain wählst du oben im Kopf oder hier. Beim Wechsel wird das Record-Set geleert.</p>
+    <p class="small">Jede Domain hat ihren eigenen Zugang (API-Art, Kundennummer, Key). Die aktive Domain wählst du in der Seitenleiste oder hier. Beim Wechsel wird das Record-Set geleert.</p>
     <div id="domTable"></div>
     <div class="row"><input id="domAdd" placeholder="Neue Domain, z. B. zweite-domain.de" style="max-width:320px" autocomplete="off" spellcheck="false">
       <button id="domAddBtn" class="sec">＋ Domain hinzufügen</button></div>
@@ -119,8 +143,8 @@
 <!-- 3 Mail-Auth -->
 <section class="tab" id="tab-mail">
   <h2>E-Mail-Authentifizierung: SPF · DKIM · DMARC · BIMI</h2>
-  <div class="hint" id="mailNeed">Es wird mit dem aktuellen Record-Set gearbeitet (Tab „Records“). Bitte oben „Records laden“ oder eine Zonendatei übernehmen.</div>
-  <p class="small">„Übernehmen“ ändert nur das Record-Set – mit „Übertragen“ (oben) wird es zu netcup geschrieben.</p>
+  <div class="hint" id="mailNeed">Es wird mit dem aktuellen Record-Set gearbeitet (Tab „Records“). Bitte in der Seitenleiste „Records laden“ oder eine Zonendatei übernehmen.</div>
+  <p class="small">„Übernehmen“ ändert nur das Record-Set – mit „Übertragen“ (Seitenleiste) wird es zu netcup geschrieben.</p>
   <div class="cards" id="mailCards">
     <div class="card"><h3>SPF <span data-wiki="spf"></span> <span id="spfChip" class="chip"></span></h3><div id="spfIssues"></div>
       <label for="spf_mech">Mechanismen (ohne „all“, durch Leerzeichen getrennt)</label>
@@ -389,8 +413,6 @@
   </div>
 </section>
 
-</main>
-<div id="toast" role="status"></div>
 <!-- 12 Wiki -->
 <section class="tab" id="tab-wiki">
   <h2>Wiki &amp; Begriffe</h2>
@@ -398,6 +420,11 @@
     <input id="wikiSearch" placeholder="Suchen, z. B. issuewild, TXT, Wildcard" autocomplete="off" spellcheck="false"></div>
   <div id="wikiList"></div>
 </section>
+
+  </main>
+</div><!-- /.workspace -->
+</div><!-- /.app -->
+<div id="toast" role="status"></div>
 
 <dialog id="wikiDlg"><div class="small" id="wikiCat"></div><h3 id="wikiTitle" style="margin:.2em 0 .6em"></h3><p id="wikiText" style="white-space:pre-wrap"></p>
   <div class="row"><button id="wikiAll" class="sec small">Im Wiki öffnen</button><button id="wikiClose" class="blue small">Schließen</button></div></dialog>
