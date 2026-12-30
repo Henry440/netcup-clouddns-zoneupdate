@@ -508,9 +508,26 @@ def api_cert_list(payload):
             exp = datetime.datetime.strptime(m["not_after"][:19], "%Y-%m-%dT%H:%M:%S")
         except (OSError, ValueError, KeyError):
             continue
-        out.append({**m, "days_left": (exp - now).days, "path": str(meta.parent)})
+        out.append({**m, "note": str(m.get("note") or ""), "days_left": (exp - now).days, "path": str(meta.parent)})
     out.sort(key=lambda m: m["id"], reverse=True)
     return {"certs": out}
+
+
+def api_cert_note(payload):
+    d = cert_path(payload.get("domain"), payload.get("id"))
+    note = str(payload.get("note") or "").strip()
+    if len(note) > 1000:
+        raise UserError("Die Notiz darf höchstens 1000 Zeichen lang sein.")
+    meta_file = d / "meta.json"
+    try:
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise UserError("Zertifikat-Metadaten konnten nicht gelesen werden.")
+    if not isinstance(meta, dict):
+        raise UserError("Zertifikat-Metadaten sind beschädigt.")
+    meta["note"] = note
+    write_private(meta_file, json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
+    return {"note": note}
 
 
 def api_cert_export(payload):

@@ -189,6 +189,9 @@ code.out, pre.log { display:block; min-width:0; margin:6px 0; padding:8px 10px; 
 code.out { min-height:2.2em; max-width:100%; }
 pre.log { max-height:300px; overflow:auto; }
 .presets { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+.cert-note-row { margin-top:10px; }
+.cert-note-edit { display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; margin-top:4px; }
+.cert-note-edit textarea.cert-note { flex:1 1 260px; width:auto; min-height:64px; font-family:inherit; font-size:.87rem; }
 
 /* ---- Records: Karten, bei breitem Inhalt als Raster ---- */
 .rhead { display:none; }

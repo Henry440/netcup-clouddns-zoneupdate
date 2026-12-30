@@ -348,6 +348,7 @@ ROUTES = {
     "/api/caa_template": (api_caa_template, None),
     "/api/cert_start": (acme.api_cert_start, None), "/api/cert_status": (acme.api_cert_status, None),
     "/api/cert_list": (acme.api_cert_list, None), "/api/cert_export": (acme.api_cert_export, "Zertifikat exportieren"),
+    "/api/cert_note": (acme.api_cert_note, "Zertifikat-Notiz speichern"),
     "/api/mail_tls": (mailcheck.api_mail_tls, "Mailserver prüfen"),
     "/api/api_tls": (apitls.api_api_tls, "API-TLS-Zertifikat prüfen"),
     "/api/security_check": (security.api_security_check, "Sicherheitsprüfung"),

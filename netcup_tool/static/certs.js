@@ -29,15 +29,27 @@
     NT.toast(d.filename + ' exportiert' + (file === 'privkey' || fmt === 'zip' || fmt === 'pfx' ? ' – enthält den privaten Schlüssel, sicher aufbewahren.' : '.'), 'ok');
   });
 
+  const saveNote = (c, input) => NT.guard(async () => {
+    const d = await NT.api('cert_note', {domain: c.domain, id: c.id, note: input.value}, false);
+    c.note = d.note; input.value = d.note;
+    NT.toast('Notiz gespeichert.', 'ok');
+  });
+
   async function list() {
     const d = await NT.api('cert_list', {}, false);
     $('certNone').textContent = d.certs.length ? '' : 'Noch keine Zertifikate ausgestellt.';
     $('certList').replaceChildren(...d.certs.map(c => {
       const staging = c.ca.indexOf('staging') >= 0;
+      const note = el('textarea', {class: 'cert-note', rows: 2, maxlength: 1000, spellcheck: 'false',
+        placeholder: 'Notiz: wo ist dieses Zertifikat überall verteilt?', 'aria-label': 'Notiz zu ' + c.names.join(', ') + ' (' + c.id + ')'});
+      note.value = c.note || '';
       return el('div', {class: 'panel'},
         el('div', {}, el('b', {}, c.names.join(', '))),
         el('div', {class: 'small ' + (c.days_left < 14 ? 'st-err' : 'st-ok')}, `gültig bis ${c.not_after.slice(0, 10)} (${c.days_left >= 0 ? 'noch ' + c.days_left + ' Tage' : 'abgelaufen'})`),
         el('div', {class: 'small'}, `${c.key_type}${staging ? ' · Staging (nicht vertrauenswürdig)' : ''} · ausgestellt ${c.id} · ${c.path}`),
+        el('div', {class: 'cert-note-row'},
+          el('label', {class: 'small'}, 'Notiz – wo ist das Zertifikat verteilt?'),
+          el('div', {class: 'cert-note-edit'}, note, el('button', {class: 'sec small', onclick: saveNote(c, note)}, 'Notiz speichern'))),
         el('div', {class: 'row'},
           el('button', {class: 'sec small', title: 'Zertifikat (öffentlicher Teil)', onclick: exportCert(c, 'file', 'cert')}, 'Public: cert.pem'),
           el('button', {class: 'sec small', title: 'Zertifikat + Zwischenzertifikate', onclick: exportCert(c, 'file', 'fullchain')}, 'Public: fullchain.pem'),
