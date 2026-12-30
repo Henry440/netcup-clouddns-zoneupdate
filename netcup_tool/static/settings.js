@@ -2,12 +2,14 @@
 /* Tab 1: Einstellungen & Setup. Globales in .netcuptool/.env, Zugang je Domain in .netcuptool/domains.json */
 (function () {
   let loaded = false, timer = null, cur = '';
+  let menuOpen = false, menuAll = true, menuNames = [], menuActive = -1, choosing = false, choosingTimer = null;
   const HINT = {
     cloud: 'CloudDNS-API: Der API-Key stammt aus dem netcup Customer Control Panel (Stammdaten → API). Änderungen werden atomar als Changeset übertragen.',
     legacy: 'Legacy-API (CCP): Kundennummer, API-Key und API-Passwort (CCP → Stammdaten → API). Die Legacy-API kennt keine TTL pro Eintrag und keine atomaren Änderungen.',
   };
   const LABEL = {cloud: 'CloudDNS', legacy: 'Legacy'};
   const norm = d => d.trim().toLowerCase().replace(/\.$/, '');
+  const savedDomains = () => Object.keys(NT.profiles).sort((a, b) => a.localeCompare(b, 'de'));
   NT.profiles = {};   // Domain → {api, customer, apikey, apipassword} (Sitzung + gespeicherte)
   NT.acmeSettings = () => ({acme_email: $('s_email').value, acme_ca: $('s_ca').value, acme_directory: $('s_dir').value,
     key_type: $('s_keytype').value, acme_ttl: $('s_acmettl').value, dns_check: $('s_dnscheck').value, dns_wait: $('s_dnswait').value, dns_interval: $('s_dnsint').value});
@@ -24,9 +26,66 @@
     $('apiBadge').className = 'chip ' + ($('api').value === 'legacy' ? 'warn' : 'ok');
     $('accDomain').textContent = cur || '–';
   }
+  function setMenuActive(i) {
+    const opts = [...$('domainMenu').querySelectorAll('.domain-option')];
+    if (!opts.length) { menuActive = -1; $('domain').removeAttribute('aria-activedescendant'); return; }
+    menuActive = (i + opts.length) % opts.length;
+    opts.forEach((o, n) => o.classList.toggle('active', n === menuActive));
+    const opt = opts[menuActive];
+    $('domain').setAttribute('aria-activedescendant', opt.id);
+    opt.scrollIntoView({block: 'nearest'});
+  }
+  function renderDomainMenu() {
+    const menu = $('domainMenu');
+    if (!menuNames.length) {
+      menu.replaceChildren(NT.el('div', {class: 'domain-empty'}, menuAll
+        ? 'Noch keine Domain gespeichert – Domain eintippen und Enter drücken.'
+        : 'Keine passende Domain – Enter übernimmt die Eingabe.'));
+      $('domain').removeAttribute('aria-activedescendant');
+      return;
+    }
+    menu.replaceChildren(...menuNames.map((n, i) => {
+      const p = NT.profiles[n] || {};
+      return NT.el('div', {class: 'domain-option' + (n === cur ? ' is-current' : ''), id: 'domainOpt-' + i,
+        role: 'option', 'aria-selected': n === cur ? 'true' : 'false', 'data-domain': n},
+        NT.el('span', {class: 'domain-option-name'}, n),
+        n === cur ? NT.el('span', {class: 'domain-current', title: 'Aktive Domain', 'aria-label': 'Aktiv'}, '✓') : '',
+        NT.el('span', {class: 'chip ' + (p.api === 'legacy' ? 'warn' : 'ok')}, LABEL[p.api] || p.api || ''));
+    }));
+  }
+  function openDomainMenu(all) {
+    menuAll = all;
+    const names = savedDomains();
+    if (all) menuNames = names;
+    else {
+      const q = norm($('domain').value);
+      menuNames = !q ? names : names.filter(n => n.includes(q));
+    }
+    menuOpen = true;
+    renderDomainMenu();
+    $('domainMenu').classList.remove('hidden');
+    $('domain').setAttribute('aria-expanded', 'true');
+    $('domainToggle').setAttribute('aria-expanded', 'true');
+    if (!menuNames.length) { menuActive = -1; $('domain').removeAttribute('aria-activedescendant'); return; }
+    setMenuActive(all ? Math.max(0, menuNames.indexOf(cur)) : 0);
+  }
+  function closeDomainMenu() {
+    if (!menuOpen) return;
+    menuOpen = false; menuNames = []; menuActive = -1;
+    $('domainMenu').classList.add('hidden');
+    $('domainMenu').replaceChildren();
+    $('domain').setAttribute('aria-expanded', 'false'); $('domain').removeAttribute('aria-activedescendant');
+    $('domainToggle').setAttribute('aria-expanded', 'false');
+  }
+  function chooseDomain(name) {
+    if (!name) return;
+    closeDomainMenu();
+    $('domain').value = name;
+    switchDomain(name);
+  }
+
   function renderDomains() {
-    const names = Object.keys(NT.profiles).sort();
-    $('domList').replaceChildren(...names.map(n => NT.el('option', {value: n})));
+    const names = savedDomains();
     const rows = names.map(n => {
       const p = NT.profiles[n];
       return NT.el('div', {class: 'rrow dom-row' + (n === cur ? ' new' : '')},
@@ -37,6 +96,7 @@
           NT.el('button', {class: 'sec small', title: 'Aus der Liste entfernen', onclick: NT.guard(() => removeDomain(n))}, '✕')));
     });
     $('domTable').replaceChildren(...(rows.length ? rows : [NT.el('div', {class: 'small'}, 'Noch keine Domain gespeichert – in der Seitenleiste eine Domain eintragen.')]));
+    if (menuOpen) openDomainMenu(menuAll);
   }
   async function loadAcmeInfo() {
     try { NT.acmeInfo = await NT.api('acme_info', NT.acmeSettings(), false); } catch (e) { NT.acmeInfo = {}; }
@@ -64,6 +124,7 @@
     NT.emit('apichanged'); NT.updateDirty();
   }
   function switchDomain(raw) {
+    closeDomainMenu();
     const next = norm(raw || '');
     if (next === cur) { $('domain').value = cur; return; }
     if (NT.pending() && !confirm(`Es gibt ungesicherte Änderungen für ${cur}. Beim Wechsel zu ${next || 'einer anderen Domain'} werden sie verworfen. Fortfahren?`)) {
@@ -120,7 +181,51 @@
    's_dnscheck', 's_dnswait', 's_dnsint', 'saveKey'].forEach(id => $(id).addEventListener('change', later));
   $('api').addEventListener('change', () => { applyApi(); remember(); NT.loaded = false; NT.base = []; NT.emit('apichanged'); later(); });
   $('s_ca').addEventListener('change', () => $('s_dirBox').classList.toggle('hidden', $('s_ca').value !== 'custom'));
-  $('domain').addEventListener('change', () => switchDomain($('domain').value));
+  const domainInput = $('domain'), domainMenu = $('domainMenu'), domainToggle = $('domainToggle'), domainPicker = domainInput.closest('.domain-field');
+  domainInput.addEventListener('click', () => { if (!menuOpen) openDomainMenu(true); });
+  domainInput.addEventListener('input', () => { choosing = false; openDomainMenu(false); });
+  domainInput.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!menuOpen) { const v = norm(domainInput.value); openDomainMenu(!v || v === cur); }
+      else if (menuNames.length) setMenuActive(menuActive + (e.key === 'ArrowDown' ? 1 : -1));
+    } else if (e.key === 'Enter') {
+      if (menuOpen && menuActive >= 0 && menuNames[menuActive]) { e.preventDefault(); chooseDomain(menuNames[menuActive]); }
+      else if (!menuOpen || !menuNames.length) { e.preventDefault(); closeDomainMenu(); switchDomain(domainInput.value); }
+    } else if (e.key === 'Escape' && menuOpen) {
+      e.preventDefault(); e.stopPropagation(); domainInput.value = cur; closeDomainMenu();
+    } else if (e.key === 'Tab' && menuOpen) closeDomainMenu();
+  });
+  domainInput.addEventListener('change', () => {
+    if (choosing) return;
+    closeDomainMenu();
+    switchDomain(domainInput.value);
+  });
+  domainToggle.addEventListener('click', () => {
+    if (menuOpen) { closeDomainMenu(); return; }
+    openDomainMenu(true);
+    domainInput.focus({preventScroll: true});
+  });
+  domainToggle.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!menuOpen) openDomainMenu(true);
+      domainInput.focus({preventScroll: true});
+    }
+  });
+  domainMenu.addEventListener('pointerdown', () => {
+    choosing = true;
+    clearTimeout(choosingTimer);
+    choosingTimer = setTimeout(() => { choosing = false; }, 600);
+  });
+  domainMenu.addEventListener('mousedown', e => e.preventDefault());
+  domainMenu.addEventListener('click', e => {
+    const opt = e.target.closest('.domain-option');
+    if (!opt) return;
+    clearTimeout(choosingTimer); choosing = false;
+    chooseDomain(opt.dataset.domain);
+  });
+  document.addEventListener('pointerdown', e => { if (menuOpen && !domainPicker.contains(e.target)) closeDomainMenu(); });
   $('domAddBtn').addEventListener('click', () => { const v = $('domAdd').value; if (v.trim()) { $('domAdd').value = ''; switchDomain(v); NT.toast('Domain angelegt – jetzt API-Art und Key prüfen.', 'ok'); } });
   $('btnSave').addEventListener('click', () => save(true));
   $('btnTest').addEventListener('click', NT.guard(async () => {

@@ -23,8 +23,11 @@
   </div>
   <div class="domain-box">
     <label for="domain">Aktive Domain</label>
-    <input id="domain" list="domList" placeholder="z. B. beispiel.de" autocomplete="off" spellcheck="false">
-    <datalist id="domList"></datalist>
+    <div class="domain-field">
+      <input id="domain" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls="domainMenu" aria-expanded="false" placeholder="z. B. beispiel.de" autocomplete="off" spellcheck="false">
+      <button type="button" id="domainToggle" class="domain-toggle" aria-label="Gespeicherte Domains anzeigen" aria-haspopup="listbox" aria-controls="domainMenu" aria-expanded="false"><span aria-hidden="true">▾</span></button>
+      <div id="domainMenu" class="domain-menu hidden" role="listbox" aria-label="Gespeicherte Domains"></div>
+    </div>
     <div class="domain-meta">
       <span id="apiBadge" class="chip" title="API dieser Domain"></span>
       <span id="dirty"></span>
