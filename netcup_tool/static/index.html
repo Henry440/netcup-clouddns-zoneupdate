@@ -354,6 +354,10 @@
       <label class="chk"><input type="checkbox" id="sc_cmail"><span>Nach der Erneuerung die Mailserver prüfen (liefern sie schon das neue Zertifikat?)</span></label>
       <div class="small">Erneuert wird das zuletzt erzeugte Zertifikat der Domain mit denselben Namen und derselben Schlüsselart; CA/Konto stammen aus den Einstellungen. Das Zeitplan-Intervall legt fest, wie oft geprüft wird (täglich reicht).</div></div>
 
+    <div class="kp hidden" data-kinds="cert_cleanup"><h4 style="margin:12px 0 4px">Alte Zertifikate aufräumen</h4>
+      <div class="grid two"><div><label for="sc_certexpire">Tage nach Ablauf</label><input id="sc_certexpire" type="number" min="0" max="3650" value="10"></div></div>
+      <div class="small">Ein Zertifikat wird gelöscht, wenn es seit mindestens so vielen Tagen abgelaufen ist (0 = direkt nach Ablauf). Das aktuellste Zertifikat der Domain wird nie gelöscht – auch wenn es selbst abgelaufen ist. Zertifikat, Kette und privater Schlüssel werden entfernt.</div></div>
+
     <div class="kp hidden" data-kinds="healthcheck"><h4 style="margin:12px 0 4px">Prüfungen <span data-wiki="healthcheck"></span></h4>
       <div class="grid two"><div><label for="sc_warncert">Zertifikat warnen ab … Tagen</label><input id="sc_warncert" type="number" min="1" value="14"></div>
         <div><label for="sc_bage">Backup darf höchstens … Tage alt sein</label><input id="sc_bage" type="number" min="1" value="2"></div></div>

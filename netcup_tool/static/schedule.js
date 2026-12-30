@@ -6,6 +6,7 @@
     zone_load: 'Lädt die Zone regelmäßig und vergleicht sie mit dem letzten Stand: Änderungen werden geloggt und als Ereignis gemeldet.',
     zone_backup: 'Lädt die Zone und speichert sie als BIND-Zonendatei in .netcuptool/backups. Alte Backups werden nach Anzahl und/oder Alter gelöscht.',
     cert_renew: 'Erneuert das zuletzt erzeugte Zertifikat automatisch, wenn die Restlaufzeit unter die gewählte Schwelle fällt.',
+    cert_cleanup: 'Löscht alte, seit einer konfigurierbaren Zahl von Tagen abgelaufene Zertifikate der Domain. Das aktuellste Zertifikat bleibt immer erhalten.',
     healthcheck: 'Prüft, ob alles läuft: Zugang, Nameserver, Zertifikat, Backups, andere Aufgaben. Auffälligkeiten werden als Ereignis gemeldet.',
     dyndns: 'Hält den A-Record (z. B. @) mit der aktuellen öffentlichen IP synchron – mit festem Intervall oder nur bei IP-Änderung.',
     security_check: 'Prüft die Zone regelmäßig auf Fehlkonfigurationen (SPF, DMARC, DKIM, MX, CAA, CNAMEs …) und meldet neue Befunde nach Schweregrad.',
@@ -70,6 +71,7 @@
     const params = {detect_changes: $('sc_detect').checked};
     if (k === 'zone_backup') Object.assign(params, {keep_count: num('sc_keepcount'), keep_days: num('sc_keepdays'), only_on_change: $('sc_onlychange').checked});
     if (k === 'cert_renew') Object.assign(params, {renew_days: num('sc_renew'), mail_check: $('sc_cmail').checked});
+    if (k === 'cert_cleanup') Object.assign(params, {after_expiry_days: num('sc_certexpire')});
     if (k === 'healthcheck') Object.assign(params, {warn_cert_days: num('sc_warncert'), max_backup_age_days: num('sc_bage'), mail_check: $('sc_hmail').checked});
     if (k === 'dyndns') Object.assign(params, dynParams());
     if (k === 'security_check') Object.assign(params, {min_sev: $('sc_minsev').value, live: $('sc_seclive').checked});
@@ -90,6 +92,7 @@
     $('sc_detect').checked = p.detect_changes !== false;
     $('sc_keepcount').value = p.keep_count ?? 30; $('sc_keepdays').value = p.keep_days ?? 90; $('sc_onlychange').checked = !!p.only_on_change;
     $('sc_renew').value = p.renew_days ?? 14; $('sc_cmail').checked = !!p.mail_check;
+    $('sc_certexpire').value = p.after_expiry_days ?? 10;
     $('sc_warncert').value = p.warn_cert_days ?? 14; $('sc_bage').value = p.max_backup_age_days ?? 2; $('sc_hmail').checked = !!p.mail_check;
     rules = (p.rules || []).map(r => ({...r}));
     if (!t) rules = [];
@@ -101,7 +104,7 @@
   function renderList() {
     const warn = [];
     if (!data.key_saved) warn.push('„API-Keys speichern“ ist in den Einstellungen aus – geplante Aufgaben können dann nicht ohne Browser auf netcup zugreifen.');
-    data.tasks.filter(t => t.domain && !t.has_key).forEach(t => warn.push(`Für ${t.domain} ist kein API-Key gespeichert (Aufgabe „${t.name}“ schlägt fehl).`));
+    data.tasks.filter(t => t.domain && !t.has_key && t.kind !== 'cert_cleanup').forEach(t => warn.push(`Für ${t.domain} ist kein API-Key gespeichert (Aufgabe „${t.name}“ schlägt fehl).`));
     $('scWarn').classList.toggle('hidden', !warn.length); $('scWarn').textContent = warn.join(' ');
     $('scList').replaceChildren(...(data.tasks.length ? data.tasks.map(t => {
       const cls = t.running ? 'st-warn' : LV[t.last_status] || 'st-same';
@@ -143,7 +146,8 @@
 
   /* ---------- Ereignisse ---------- */
   $('sc_kind').append(...Object.entries({zone_load: 'Zone laden (mit Änderungserkennung)', zone_backup: 'Zone sichern (Backup mit Aufbewahrung)', cert_renew: 'Zertifikat automatisch erneuern',
-    healthcheck: 'Healthcheck', security_check: 'Sicherheitsprüfung (Best Practice)', dyndns: 'DynDNS (IP-Update)', api_tls: 'API-TLS-Zertifikat prüfen', record_lifetime: 'Record-Lebensdauer (entfernen/ändern nach X Tagen)'}).map(([v, t]) => el('option', {value: v}, t)));
+    cert_cleanup: 'Alte Zertifikate löschen', healthcheck: 'Healthcheck', security_check: 'Sicherheitsprüfung (Best Practice)', dyndns: 'DynDNS (IP-Update)',
+    api_tls: 'API-TLS-Zertifikat prüfen', record_lifetime: 'Record-Lebensdauer (entfernen/ändern nach X Tagen)'}).map(([v, t]) => el('option', {value: v}, t)));
   [1, 2, 7, 14, 21, 28].forEach(d => $('sc_dayChips').append(el('button', {class: 'tchip', onclick: () => { $('sc_renew').value = d; }}, d + (d === 1 ? ' Tag' : ' Tage'))));
   [['alle 15 Min', '*/15 * * * *'], ['stündlich', '0 * * * *'], ['täglich 03:00', '0 3 * * *'], ['Mo–Fr 06:30', '30 6 * * 1-5'], ['sonntags 04:00', '0 4 * * 0'], ['monatlich am 1.', '0 2 1 * *']]
     .forEach(([t, v]) => $('sc_cronChips').append(el('button', {class: 'tchip', type: 'button', onclick: () => { $('sc_cron').value = v; cronPreview(); }}, t + ' · ' + v)));

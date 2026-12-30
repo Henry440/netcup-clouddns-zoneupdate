@@ -28,7 +28,8 @@ LOCK = threading.RLock()
 RUNNING = {}          # Aufgaben-ID → Startzeit
 DOMAIN_LOCKS = {}
 KINDS = {"zone_load": "Zone laden (mit Änderungserkennung)", "zone_backup": "Zone sichern (Backup)",
-         "cert_renew": "Zertifikat erneuern", "healthcheck": "Healthcheck", "record_lifetime": "Record-Lebensdauer",
+         "cert_renew": "Zertifikat erneuern", "cert_cleanup": "Alte Zertifikate löschen",
+         "healthcheck": "Healthcheck", "record_lifetime": "Record-Lebensdauer",
          "security_check": "Security-Best-Practice-Prüfung", "api_tls": "API-TLS-Zertifikat prüfen", "dyndns": "DynDNS (IP-Update)"}
 NO_DOMAIN_KINDS = {"api_tls"}      # Aufgaben ohne Domain
 UNITS = {"minutes": 60, "hours": 3600, "days": 86400}
@@ -166,6 +167,8 @@ def validate_params(kind, p):
     elif kind == "cert_renew":
         out["renew_days"] = _int(p.get("renew_days"), 1, 60, "Die Resttage für die Erneuerung", 14)
         out["mail_check"] = bool(p.get("mail_check", False))
+    elif kind == "cert_cleanup":
+        out["after_expiry_days"] = _int(p.get("after_expiry_days"), 0, 3650, "Die Tage nach Ablauf", 10)
     elif kind == "healthcheck":
         out["warn_cert_days"] = _int(p.get("warn_cert_days"), 1, 90, "Die Warnschwelle für das Zertifikat", 14)
         out["max_backup_age_days"] = _int(p.get("max_backup_age_days"), 1, 3650, "Das maximale Backup-Alter", 2)
@@ -345,6 +348,19 @@ def run_cert_renew(task):
     return "ok", msg, details
 
 
+def run_cert_cleanup(task):
+    domain, p = task["domain"], task["params"]
+    days = p.get("after_expiry_days", 10)
+    deleted = acme.cleanup_certs(domain, days)
+    if not deleted:
+        return "ok", f"Keine Zertifikate gefunden, die seit mindestens {days} Tagen abgelaufen sind – nichts gelöscht.", []
+    lines = [f"{d['id']} (abgelaufen am {str(d['not_after'])[:10]}, seit {d['days_expired']} Tagen) → gelöscht" for d in deleted]
+    msg = (f"1 altes Zertifikat gelöscht" if len(deleted) == 1 else f"{len(deleted)} alte Zertifikate gelöscht") + \
+          f" (mindestens {days} Tage nach Ablauf). Das aktuellste Zertifikat der Domain bleibt immer erhalten."
+    state.add_event(domain, "info", "cert_cleanup", msg, lines)
+    return "ok", msg, lines
+
+
 def run_healthcheck(task):
     domain, p = task["domain"], task["params"]
     res = []
@@ -510,8 +526,8 @@ def run_api_tls(task):
     return apitls.run_scheduled()
 
 
-RUNNERS = {"dyndns": run_dyndns, "security_check": run_security_check, "api_tls": run_api_tls, "zone_load": run_zone_load, "zone_backup": run_zone_backup, "cert_renew": run_cert_renew,
-           "healthcheck": run_healthcheck, "record_lifetime": run_record_lifetime}
+RUNNERS = {"dyndns": run_dyndns, "security_check": run_security_check, "api_tls": run_api_tls, "zone_load": run_zone_load, "zone_backup": run_zone_backup,
+           "cert_renew": run_cert_renew, "cert_cleanup": run_cert_cleanup, "healthcheck": run_healthcheck, "record_lifetime": run_record_lifetime}
 
 
 # ---------------- Ausführung ----------------

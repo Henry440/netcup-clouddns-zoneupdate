@@ -567,6 +567,34 @@ def api_cert_delete(payload):
     return delete_cert(payload.get("domain"), payload.get("id"))
 
 
+def cleanup_certs(domain, after_expiry_days):
+    """Abgelaufene Zertifikate einer Domain löschen, die älter als after_expiry_days nach Ablauf sind.
+    Das aktuellste Zertifikat der Domain wird nie gelöscht."""
+    domain = str(domain or "")
+    if not DOMAIN_RE.match(domain):
+        raise UserError("Ungültige Domain.")
+    days = max(int(after_expiry_days), 0)
+    base = DATA_DIR / "certs" / domain
+    now = datetime.datetime.utcnow()
+    deleted = []
+    with _CERT_LOCK:
+        latest = latest_cert_id(domain)
+        for meta in sorted(base.glob("*/meta.json")):
+            rid = meta.parent.name
+            if not re.fullmatch(r"\d{8}-\d{6}", rid) or rid == latest:
+                continue
+            try:
+                m = json.loads(meta.read_text(encoding="utf-8"))
+                exp = datetime.datetime.strptime(m["not_after"][:19], "%Y-%m-%dT%H:%M:%S")
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if now < exp + datetime.timedelta(days=days):
+                continue
+            shutil.rmtree(meta.parent)
+            deleted.append({"id": rid, "not_after": m.get("not_after", ""), "days_expired": max(0, (now - exp).days)})
+    return deleted
+
+
 def api_cert_export(payload):
     d = cert_path(payload.get("domain"), payload.get("id"))
     name = f"{payload['domain']}_{payload['id']}"
