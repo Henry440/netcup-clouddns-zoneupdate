@@ -19,7 +19,6 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import acme, schedule
 from .config import DATA_DIR, ensure_dirs, write_private
 from .crypto import openssl
 from .errors import UserError
@@ -300,6 +299,7 @@ def _safety_copy():
 
 
 def import_instance(raw, password):
+    from . import acme, schedule
     if len(raw) > MAX_ARCHIVE_BYTES:
         raise UserError("Die Backup-Datei ist zu groß (maximal 50 MB).")
     zf, files, manifest = _open_zip(raw, password)

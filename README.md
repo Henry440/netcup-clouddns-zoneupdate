@@ -10,7 +10,7 @@ Daten in `.netcuptool/`: `.env` (Einstellungen), `domains.json` (Domains, API-Ar
 Tabs: Settings · Zonendatei · DKIM/SPF/BIMI · CAA · Zertifikate · Records · Zonendatei-Export · Mailserver · Sicherheit · Aufgaben · Logs · Wiki
 
 Neu:
-- **Instanz-Backup** (Einstellungen): verschlüsselter Export/Import der kompletten Instanz als `.nctbackup` (AES-256 + HMAC, PBKDF2) inklusive `.env`, `domains.json`, ACME-Konten, Zertifikaten, privaten Schlüsseln und Notizen; Import ersetzt die Instanz und legt vorher automatisch eine Sicherungskopie an.
+- **Instanz-Backup** (Einstellungen und Aufgabe „Instanz-Backup erstellen“): verschlüsselter Export/Import der kompletten Instanz als `.nctbackup` (AES-256 + HMAC, PBKDF2) inklusive `.env`, `domains.json`, ACME-Konten, Zertifikaten, privaten Schlüsseln und Notizen; Import ersetzt die Instanz und legt vorher automatisch eine Sicherungskopie an.
 - **Sicherheit** (Tab 9): Best-Practice-Prüfung der Records (SPF, DMARC, DKIM, MX, CAA, CNAME/Hygiene, optional DNSSEC/hängende CNAMEs live) mit Schweregrad schwerwiegend/mittel/leicht und Note A–E.
 - **API-TLS prüfen** (Einstellungen) und als Aufgabe „API-TLS-Zertifikat prüfen“: meldet, ob das API-Zertifikat jetzt gültig ist.
 - **Cron-Zeitplan** für Aufgaben (5 Felder, Kürzel wie @daily, mindestens alle 5 Minuten).

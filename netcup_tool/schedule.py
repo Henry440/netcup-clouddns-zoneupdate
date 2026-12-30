@@ -10,7 +10,7 @@ import threading
 import time
 import traceback
 
-from . import acme, apitls, cron, dyndns, mailcheck, security, state
+from . import acme, apitls, backup, cron, dyndns, mailcheck, security, state
 from .backends import apply_changes, opened
 from .common import clean_domain
 from .config import DATA_DIR, DOMAIN_RE, KEY_TYPES, acme_settings, read_domains, read_env, write_private
@@ -29,9 +29,10 @@ RUNNING = {}          # Aufgaben-ID → Startzeit
 DOMAIN_LOCKS = {}
 KINDS = {"zone_load": "Zone laden (mit Änderungserkennung)", "zone_backup": "Zone sichern (Backup)",
          "cert_renew": "Zertifikat erneuern", "cert_cleanup": "Alte Zertifikate löschen",
+         "instance_backup": "Instanz-Backup erstellen",
          "healthcheck": "Healthcheck", "record_lifetime": "Record-Lebensdauer",
          "security_check": "Security-Best-Practice-Prüfung", "api_tls": "API-TLS-Zertifikat prüfen", "dyndns": "DynDNS (IP-Update)"}
-NO_DOMAIN_KINDS = {"api_tls"}      # Aufgaben ohne Domain
+NO_DOMAIN_KINDS = {"api_tls", "instance_backup"}      # Aufgaben ohne Domain
 UNITS = {"minutes": 60, "hours": 3600, "days": 86400}
 STATUS_ORDER = {"ok": 0, "info": 0, "warn": 1, "error": 2}
 
@@ -169,6 +170,8 @@ def validate_params(kind, p):
         out["mail_check"] = bool(p.get("mail_check", False))
     elif kind == "cert_cleanup":
         out["after_expiry_days"] = _int(p.get("after_expiry_days"), 0, 3650, "Die Tage nach Ablauf", 10)
+    elif kind == "instance_backup":
+        pass
     elif kind == "healthcheck":
         out["warn_cert_days"] = _int(p.get("warn_cert_days"), 1, 90, "Die Warnschwelle für das Zertifikat", 14)
         out["max_backup_age_days"] = _int(p.get("max_backup_age_days"), 1, 3650, "Das maximale Backup-Alter", 2)
@@ -200,9 +203,18 @@ def validate_task(d, old=None):
         raise UserError(f"{domain} ist nicht in der Domainliste (Tab Einstellungen).")
     name = str(d.get("name") or "").strip() or (f"{KINDS[kind]} – {domain}" if domain else KINDS[kind])
     t = dict(old or {})
+    params = validate_params(kind, d.get("params"))
+    if kind == "instance_backup":
+        raw_pw = str((d.get("params") or {}).get("password") or "")
+        if not raw_pw and old and (old.get("params") or {}).get("password"):
+            raw_pw = str(old["params"]["password"])
+        if len(raw_pw) < 8:
+            raise UserError("Das Backup-Passwort muss mindestens 8 Zeichen lang sein.")
+        params["password"] = raw_pw
+        LOG.register_secret(raw_pw)
     t.update({"id": (old or {}).get("id") or os.urandom(4).hex(), "name": name[:80], "kind": kind, "domain": domain,
               "enabled": bool(d.get("enabled", True)), "schedule": validate_schedule(d.get("schedule") or {}),
-              "params": validate_params(kind, d.get("params"))})
+              "params": params})
     if not old or old.get("schedule") != t["schedule"] or not old.get("next_run"):
         # Intervall-Aufgaben laufen zuerst gleich, Tages-/Wochenaufgaben zur nächsten Uhrzeit
         t["next_run"] = time.time() + 5 if t["schedule"]["mode"] == "interval" else next_run(t["schedule"], time.time())
@@ -359,6 +371,11 @@ def run_cert_cleanup(task):
           f" (mindestens {days} Tage nach Ablauf). Das aktuellste Zertifikat der Domain bleibt immer erhalten."
     state.add_event(domain, "info", "cert_cleanup", msg, lines)
     return "ok", msg, lines
+
+
+def run_instance_backup(task):
+    path, size = backup.create_scheduled_backup(task["params"].get("password", ""), include_extra=True)
+    return "ok", f"Instanz-Backup {path.name} erstellt ({size / 1024:.1f} KB, verschlüsselt).", [str(path)]
 
 
 def run_healthcheck(task):
@@ -527,7 +544,8 @@ def run_api_tls(task):
 
 
 RUNNERS = {"dyndns": run_dyndns, "security_check": run_security_check, "api_tls": run_api_tls, "zone_load": run_zone_load, "zone_backup": run_zone_backup,
-           "cert_renew": run_cert_renew, "cert_cleanup": run_cert_cleanup, "healthcheck": run_healthcheck, "record_lifetime": run_record_lifetime}
+           "cert_renew": run_cert_renew, "cert_cleanup": run_cert_cleanup, "instance_backup": run_instance_backup,
+           "healthcheck": run_healthcheck, "record_lifetime": run_record_lifetime}
 
 
 # ---------------- Ausführung ----------------
@@ -601,8 +619,12 @@ def view():
     prof = read_domains()
     tasks = []
     for t in load_tasks():
-        tasks.append({**t, "kind_label": KINDS[t["kind"]], "when": describe_schedule(t["schedule"]), "running": t["id"] in RUNNING,
-                      "has_key": bool(prof.get(t["domain"], {}).get("apikey"))})
+        params = dict(t.get("params") or {})
+        if t.get("kind") == "instance_backup":
+            params.pop("password", None)
+            params["password_saved"] = bool(((t.get("params") or {}).get("password")))
+        tasks.append({**t, "params": params, "kind_label": KINDS[t["kind"]], "when": describe_schedule(t["schedule"]),
+                      "running": t["id"] in RUNNING, "has_key": bool(prof.get(t["domain"], {}).get("apikey"))})
     return {"tasks": tasks, "kinds": KINDS, "events": state.read_events(40), "now": time.time(), "runs": read_runs(15),
             "domains": [{"domain": d, "has_key": bool(p.get("apikey")), "api": p.get("api", "cloud")} for d, p in sorted(prof.items())],
             "key_saved": read_env()["save_key"] == "1"}
