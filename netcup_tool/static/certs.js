@@ -34,6 +34,13 @@
     c.note = d.note; input.value = d.note;
     NT.toast('Notiz gespeichert.', 'ok');
   });
+  const deleteCert = c => NT.guard(async () => {
+    if (c.is_latest) return;
+    if (!confirm(`Zertifikat ${c.names.join(', ')} (${c.id}) endgültig löschen?\n\nZertifikat, Kette und privater Schlüssel werden entfernt.`)) return;
+    await NT.api('cert_delete', {domain: c.domain, id: c.id}, false);
+    NT.toast('Zertifikat gelöscht.', 'ok');
+    await list();
+  });
 
   async function list() {
     const d = await NT.api('cert_list', {}, false);
@@ -44,7 +51,7 @@
         placeholder: 'Notiz: wo ist dieses Zertifikat überall verteilt?', 'aria-label': 'Notiz zu ' + c.names.join(', ') + ' (' + c.id + ')'});
       note.value = c.note || '';
       return el('div', {class: 'panel'},
-        el('div', {}, el('b', {}, c.names.join(', '))),
+        el('div', {}, el('b', {}, c.names.join(', ')), c.is_latest ? el('span', {class: 'chip ok'}, 'aktuellstes') : ''),
         el('div', {class: 'small ' + (c.days_left < 14 ? 'st-err' : 'st-ok')}, `gültig bis ${c.not_after.slice(0, 10)} (${c.days_left >= 0 ? 'noch ' + c.days_left + ' Tage' : 'abgelaufen'})`),
         el('div', {class: 'small'}, `${c.key_type}${staging ? ' · Staging (nicht vertrauenswürdig)' : ''} · ausgestellt ${c.id} · ${c.path}`),
         el('div', {class: 'cert-note-row'},
@@ -56,7 +63,8 @@
           el('button', {class: 'sec small', onclick: exportCert(c, 'file', 'chain')}, 'chain.pem'),
           el('button', {class: 'sec small', title: 'Privater Schlüssel – geheim halten', onclick: exportCert(c, 'file', 'privkey')}, '🔑 Private: privkey.pem'),
           el('button', {class: 'blue small', onclick: exportCert(c, 'zip')}, 'Alles als ZIP'),
-          el('button', {class: 'sec small', onclick: exportCert(c, 'pfx')}, 'PFX …')));
+          el('button', {class: 'sec small', onclick: exportCert(c, 'pfx')}, 'PFX …'),
+          el('button', {class: 'sec small danger', disabled: !!c.is_latest, title: c.is_latest ? 'Das aktuellste Zertifikat der Domain ist vor dem Löschen geschützt.' : 'Zertifikat und privaten Schlüssel löschen', onclick: deleteCert(c)}, 'Zertifikat löschen')));
     }));
   }
   NT.on('tab:certs', NT.guard(list));

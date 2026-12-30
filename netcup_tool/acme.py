@@ -489,6 +489,9 @@ def api_cert_status(payload):
             "result": job["result"], "error": job["error"]}
 
 
+_CERT_LOCK = threading.RLock()
+
+
 def cert_path(domain, rid):
     if not DOMAIN_RE.match(str(domain)) or not re.fullmatch(r"\d{8}-\d{6}", str(rid)):
         raise UserError("Ungültige Zertifikatsangabe.")
@@ -498,17 +501,35 @@ def cert_path(domain, rid):
     return d
 
 
+def latest_cert_id(domain):
+    """Zeitstempel des aktuellsten Zertifikats einer Domain (latest.txt, sonst neuester Ordner)."""
+    base = DATA_DIR / "certs" / str(domain)
+    try:
+        rid = (base / "latest.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        rid = ""
+    if re.fullmatch(r"\d{8}-\d{6}", rid) and (base / rid / "meta.json").exists():
+        return rid
+    ids = [p.parent.name for p in base.glob("*/meta.json") if re.fullmatch(r"\d{8}-\d{6}", p.parent.name)]
+    return max(ids) if ids else ""
+
+
 def api_cert_list(payload):
     out = []
     base = DATA_DIR / "certs"
     now = datetime.datetime.utcnow()
+    latest = {}
     for meta in sorted(base.glob("*/*/meta.json")):
         try:
             m = json.loads(meta.read_text(encoding="utf-8"))
             exp = datetime.datetime.strptime(m["not_after"][:19], "%Y-%m-%dT%H:%M:%S")
         except (OSError, ValueError, KeyError):
             continue
-        out.append({**m, "note": str(m.get("note") or ""), "days_left": (exp - now).days, "path": str(meta.parent)})
+        domain = m.get("domain") or meta.parent.parent.name
+        if domain not in latest:
+            latest[domain] = latest_cert_id(domain)
+        out.append({**m, "note": str(m.get("note") or ""), "days_left": (exp - now).days,
+                    "is_latest": m["id"] == latest[domain], "path": str(meta.parent)})
     out.sort(key=lambda m: m["id"], reverse=True)
     return {"certs": out}
 
@@ -519,15 +540,31 @@ def api_cert_note(payload):
     if len(note) > 1000:
         raise UserError("Die Notiz darf höchstens 1000 Zeichen lang sein.")
     meta_file = d / "meta.json"
-    try:
-        meta = json.loads(meta_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise UserError("Zertifikat-Metadaten konnten nicht gelesen werden.")
-    if not isinstance(meta, dict):
-        raise UserError("Zertifikat-Metadaten sind beschädigt.")
-    meta["note"] = note
-    write_private(meta_file, json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
+    with _CERT_LOCK:
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise UserError("Zertifikat-Metadaten konnten nicht gelesen werden.")
+        if not isinstance(meta, dict):
+            raise UserError("Zertifikat-Metadaten sind beschädigt.")
+        meta["note"] = note
+        write_private(meta_file, json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
     return {"note": note}
+
+
+def delete_cert(domain, rid):
+    """Ein einzelnes Zertifikat löschen; das aktuellste der Domain ist immer geschützt."""
+    rid = str(rid)
+    with _CERT_LOCK:
+        d = cert_path(domain, rid)
+        if rid == latest_cert_id(domain):
+            raise UserError("Das aktuellste Zertifikat der Domain kann nicht gelöscht werden.")
+        shutil.rmtree(d)
+    return {"domain": domain, "id": rid}
+
+
+def api_cert_delete(payload):
+    return delete_cert(payload.get("domain"), payload.get("id"))
 
 
 def api_cert_export(payload):

@@ -158,6 +158,8 @@ button.sec { background:var(--surface-2); color:var(--text); border-color:var(--
 button.sec:hover { background:#103148; border-color:var(--line-strong); }
 button.blue { background:var(--accent-deep); color:var(--bg); }
 button.blue:hover { background:var(--text); }
+button.sec.danger { color:var(--err); border-color:var(--err); }
+button.sec.danger:hover { background:var(--err-bg); border-color:var(--err); }
 button.small { min-height:30px; padding:4px 10px; font-size:.8rem; }
 button:disabled { opacity:.45; cursor:not-allowed; }
 
