@@ -191,7 +191,7 @@ code.out, pre.log { display:block; min-width:0; margin:6px 0; padding:8px 10px; 
 code.out { min-height:2.2em; max-width:100%; }
 pre.log { max-height:300px; overflow:auto; }
 .presets { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
-#instBackupPanel { margin-top:16px; }
+#instBackupPanel { margin-top:0; }
 #instBackupPanel h4 { margin:14px 0 6px; }
 input[type=file] { padding:7px 9px; }
 .cert-note-row { margin-top:10px; }

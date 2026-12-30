@@ -7,10 +7,10 @@ Nur Python-Standardbibliothek; für Zertifikate/DKIM wird `openssl` benötigt.
 Daten in `.netcuptool/`: `.env` (Einstellungen), `domains.json` (Domains, API-Art; Keys nur mit Haken „Keys speichern“),
 `certs/`, `acme/`, `dkim/`, `backups/<domain>/` (Zonen-Backups), `instance-backups/` (verschlüsselte automatische Instanz-Backups), `import-backups/` (automatische Sicherungskopie vor einem Import), `tasks.json` (Aufgaben), `state/` (Schnappschüsse, Ereignisse, Läufe).
 
-Tabs: Settings · Zonendatei · DKIM/SPF/BIMI · CAA · Zertifikate · Records · Zonendatei-Export · Mailserver · Sicherheit · Aufgaben · Logs · Wiki
+Tabs: Settings · Zonendatei · DKIM/SPF/BIMI · CAA · Zertifikate · Records · Zonendatei-Export · Mailserver · Sicherheit · Aufgaben · Logs · Wiki · Backup
 
 Neu:
-- **Instanz-Backup** (Einstellungen sowie Aufgaben „Instanz-Backup erstellen“ und „Alte Instanz-Backups löschen“): verschlüsselter Export/Import der kompletten Instanz als `.nctbackup` (AES-256 + HMAC, PBKDF2) inklusive `.env`, `domains.json`, ACME-Konten, Zertifikaten, privaten Schlüsseln und Notizen; Import ersetzt die Instanz und legt vorher automatisch eine unverschlüsselte Sicherungskopie in `import-backups/` an. Automatische Backups landen in `instance-backups/` und können per Aufgabe nach Anzahl und/oder Alter bereinigt werden (das neueste bleibt erhalten).
+- **Instanz-Backup** (Tab 13 „Backup“ sowie Aufgaben „Instanz-Backup erstellen“ und „Alte Instanz-Backups löschen“): verschlüsselter Export/Import der kompletten Instanz als `.nctbackup` (AES-256 + HMAC, PBKDF2) inklusive `.env`, `domains.json`, ACME-Konten, Zertifikaten, privaten Schlüsseln und Notizen; Import ersetzt die Instanz und legt vorher automatisch eine unverschlüsselte Sicherungskopie in `import-backups/` an. Automatische Backups landen in `instance-backups/` und können per Aufgabe nach Anzahl und/oder Alter bereinigt werden (das neueste bleibt erhalten).
 - **Sicherheit** (Tab 9): Best-Practice-Prüfung der Records (SPF, DMARC, DKIM, MX, CAA, CNAME/Hygiene, optional DNSSEC/hängende CNAMEs live) mit Schweregrad schwerwiegend/mittel/leicht und Note A–E.
 - **API-TLS prüfen** (Einstellungen) und als Aufgabe „API-TLS-Zertifikat prüfen“: meldet, ob das API-Zertifikat jetzt gültig ist.
 - **Cron-Zeitplan** für Aufgaben (5 Felder, Kürzel wie @daily, mindestens alle 5 Minuten).
