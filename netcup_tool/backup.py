@@ -12,6 +12,7 @@ import hmac
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import tempfile
@@ -32,9 +33,11 @@ SALT_BYTES = 16
 IV_BYTES = 16
 MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 150 * 1024 * 1024
+MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 MAX_FILES = 10_000
 INSTANCE_BACKUP_DIR = DATA_DIR / "instance-backups"
-PRESERVE_ON_IMPORT = {"instance-backups"}
+IMPORT_SAFETY_DIR = DATA_DIR / "import-backups"
+PRESERVE_ON_IMPORT = {"instance-backups", IMPORT_SAFETY_DIR.name}
 ALLOWED_EXACT = {"manifest.json", ".env", "domains.json", "tasks.json"}
 ALLOWED_PREFIXES = ("acme/", "certs/", "state/", "backups/", "dkim/")
 _HEADER_LEN = struct.Struct(">I")
@@ -110,10 +113,13 @@ def _allowed_path(name):
 
 
 def _valid_rel_path(name):
-    if not name or name.startswith("/") or "\\" in name or name.endswith("/"):
+    if not isinstance(name, str) or not name or name.startswith("/") or "\\" in name or name.endswith("/"):
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
         return False
     parts = name.split("/")
-    return all(part not in ("", ".", "..") for part in parts)
+    # ":" würde unter Windows Laufwerks- oder ADS-Pfade erlauben.
+    return all(part not in ("", ".", "..") and ":" not in part for part in parts)
 
 
 def _open_zip(raw, password):
@@ -139,14 +145,19 @@ def _open_zip(raw, password):
             files[name] = info
         if "manifest.json" not in files:
             raise UserError("Die Backup-Datei enthält kein Manifest.")
+        if files["manifest.json"].file_size > MAX_MANIFEST_BYTES:
+            raise UserError("Das Manifest der Backup-Datei ist zu groß.")
         try:
             manifest = json.loads(zf.read(files["manifest.json"]).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             raise UserError("Das Manifest der Backup-Datei ist beschädigt.")
         if not isinstance(manifest, dict) or manifest.get("format") != FORMAT or manifest.get("version") != VERSION:
             raise UserError("Das Backup hat eine unbekannte oder nicht unterstützte Version.")
+        items = manifest.get("files")
+        if not isinstance(items, list):
+            raise UserError("Das Manifest der Backup-Datei ist beschädigt.")
         listed = {}
-        for item in manifest.get("files") or []:
+        for item in items:
             if not isinstance(item, dict):
                 raise UserError("Das Manifest der Backup-Datei ist beschädigt.")
             path, size = item.get("path"), item.get("size")
@@ -223,6 +234,7 @@ def build_backup(password, include_extra=True):
     created_at = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
     entries = _collect_files(bool(include_extra))
     manifest = _build_manifest(entries, include_extra, created_at)
+    expected = {item["path"]: item["size"] for item in manifest["files"]}
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
@@ -231,7 +243,7 @@ def build_backup(password, include_extra=True):
                 data = path.read_bytes()
             except OSError as e:
                 raise UserError(f"Datei konnte nicht gelesen werden ({rel}): {e}")
-            if len(data) != next((f["size"] for f in manifest["files"] if f["path"] == rel), len(data)):
+            if len(data) != expected.get(rel):
                 raise UserError(f"Datei hat sich während des Exports geändert: {rel}")
             zf.writestr(rel, data)
     blob = _encrypt(buf.getvalue(), password)
@@ -242,11 +254,16 @@ def build_backup(password, include_extra=True):
 
 def _summary(manifest, size):
     paths = [str(f.get("path") or "") for f in manifest.get("files") or [] if isinstance(f, dict)]
+    domains = manifest.get("domains") if isinstance(manifest.get("domains"), list) else []
+    domains = [d for d in domains if isinstance(d, str)]
+    raw_counts = manifest.get("counts") if isinstance(manifest.get("counts"), dict) else {}
+    counts = {str(k): v for k, v in raw_counts.items()
+              if isinstance(v, int) and not isinstance(v, bool) and v >= 0}
     return {
-        "created_at": manifest.get("created_at", ""),
+        "created_at": manifest.get("created_at") if isinstance(manifest.get("created_at"), str) else "",
         "include_extra": bool(manifest.get("include_extra")),
-        "domains": list(manifest.get("domains") or []),
-        "counts": dict(manifest.get("counts") or {}),
+        "domains": domains,
+        "counts": counts,
         "size": size,
         "sections": {
             "settings": ".env" in paths,
@@ -279,22 +296,29 @@ def _decode_b64(value):
     return raw
 
 
-def _safety_copy():
-    parent = DATA_DIR.parent
+def _safety_copy(work_name):
+    """Aktuellen Datenordner vor dem Import in import-backups/ sichern (funktioniert auch in Docker)."""
+    IMPORT_SAFETY_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(IMPORT_SAFETY_DIR, 0o700)
+    except OSError:
+        pass
     ts = time.strftime("%Y%m%d-%H%M%S")
-    dest = parent / f"{DATA_DIR.name}.vor-import-{ts}"
+    dest = IMPORT_SAFETY_DIR / f"vor-import-{ts}"
     n = 2
     while dest.exists():
-        dest = parent / f"{DATA_DIR.name}.vor-import-{ts}-{n}"
+        dest = IMPORT_SAFETY_DIR / f"vor-import-{ts}-{n}"
         n += 1
-    if DATA_DIR.exists():
-        shutil.copytree(DATA_DIR, dest, symlinks=True)
-        try:
-            os.chmod(dest, 0o700)
-        except OSError:
-            pass
-    else:
-        dest.mkdir(mode=0o700)
+    skip = {IMPORT_SAFETY_DIR.name, work_name}
+
+    def ignore(directory, names):
+        return [name for name in names if name in skip] if Path(directory) == DATA_DIR else []
+
+    shutil.copytree(DATA_DIR, dest, symlinks=True, ignore=ignore)
+    try:
+        os.chmod(dest, 0o700)
+    except OSError:
+        pass
     return dest
 
 
@@ -303,7 +327,12 @@ def import_instance(raw, password):
     if len(raw) > MAX_ARCHIVE_BYTES:
         raise UserError("Die Backup-Datei ist zu groß (maximal 50 MB).")
     zf, files, manifest = _open_zip(raw, password)
-    work = Path(tempfile.mkdtemp(prefix=".nct-import-", dir=str(DATA_DIR.parent)))
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix=".nct-import-", dir=str(DATA_DIR)))
+    except OSError as e:
+        zf.close()
+        raise UserError(f"Der Import konnte nicht vorbereitet werden: {e}")
     newdir = work / "new"
     newdir.mkdir(mode=0o700)
     try:
@@ -320,7 +349,6 @@ def import_instance(raw, password):
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             write_private(target, data)
         zf.close()
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
         summary = _summary(manifest, len(raw))
         with schedule.LOCK:
             if schedule.RUNNING:
@@ -328,34 +356,37 @@ def import_instance(raw, password):
             with acme.JOBS_LOCK:
                 if any(j.get("state") == "running" for j in acme.JOBS.values()):
                     raise UserError("Es läuft gerade eine Zertifikatsanforderung – bitte warten und den Import erneut versuchen.")
-            safety = _safety_copy()
-            olddir = work / "old"
-            olddir.mkdir(mode=0o700)
-            moved_old, moved_new = [], []
-            try:
-                for child in list(DATA_DIR.iterdir()):
-                    if child.name in PRESERVE_ON_IMPORT:
-                        continue
-                    shutil.move(str(child), str(olddir / child.name))
-                    moved_old.append(child.name)
-                for child in list(newdir.iterdir()):
-                    shutil.move(str(child), str(DATA_DIR / child.name))
-                    moved_new.append(child.name)
-            except Exception as e:
-                for name in reversed(moved_new):
-                    p = DATA_DIR / name
-                    if p.is_dir():
-                        shutil.rmtree(p, ignore_errors=True)
-                    else:
-                        p.unlink(missing_ok=True)
-                for name in reversed(moved_old):
-                    src = olddir / name
-                    if src.exists():
-                        try:
-                            shutil.move(str(src), str(DATA_DIR / name))
-                        except OSError:
-                            pass
-                raise UserError(f"Import fehlgeschlagen, die bisherige Instanz wurde wiederhergestellt: {e}")
+                try:
+                    safety = _safety_copy(work.name)
+                except OSError as e:
+                    raise UserError(f"Sicherungskopie der bisherigen Instanz konnte nicht erstellt werden: {e}")
+                olddir = work / "old"
+                olddir.mkdir(mode=0o700)
+                moved_old, moved_new = [], []
+                try:
+                    for child in list(DATA_DIR.iterdir()):
+                        if child.name in PRESERVE_ON_IMPORT or child.name == work.name:
+                            continue
+                        shutil.move(str(child), str(olddir / child.name))
+                        moved_old.append(child.name)
+                    for child in list(newdir.iterdir()):
+                        shutil.move(str(child), str(DATA_DIR / child.name))
+                        moved_new.append(child.name)
+                except Exception as e:
+                    for name in reversed(moved_new):
+                        p = DATA_DIR / name
+                        if p.is_dir():
+                            shutil.rmtree(p, ignore_errors=True)
+                        else:
+                            p.unlink(missing_ok=True)
+                    for name in reversed(moved_old):
+                        src = olddir / name
+                        if src.exists():
+                            try:
+                                shutil.move(str(src), str(DATA_DIR / name))
+                            except OSError:
+                                pass
+                    raise UserError(f"Import fehlgeschlagen, die bisherige Instanz wurde wiederhergestellt: {e}")
         ensure_dirs()
         return {"imported": True, "safety_backup": str(safety), "summary": summary}
     finally:
@@ -364,6 +395,49 @@ def import_instance(raw, password):
         except Exception:
             pass
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _scheduled_seq(name):
+    m = re.fullmatch(r"instance-\d{8}-\d{6}(?:-(\d+))?\.nctbackup", name)
+    if not m:
+        return 0
+    return int(m.group(1)) if m.group(1) else 1
+
+
+def prune_scheduled_backups(keep_count, keep_days):
+    """Alte automatische Instanz-Backups nach Anzahl und/oder Alter löschen; das neueste bleibt immer."""
+    d = INSTANCE_BACKUP_DIR
+    if not d.is_dir():
+        return [], 0
+    candidates = []
+    for p in d.glob("*.nctbackup"):
+        try:
+            if p.is_file() and not p.is_symlink():
+                candidates.append((p, p.stat().st_mtime_ns))
+        except OSError:
+            continue
+    if not candidates:
+        return [], 0
+    # Neueste zuerst; bei gleicher mtime entscheidet der Zähler im Namen (basis, -2, -3 …).
+    candidates.sort(key=lambda x: (x[1], _scheduled_seq(x[0].name), x[0].name), reverse=True)
+    files = [p for p, _ in candidates]
+    drop = set()
+    if keep_count:
+        drop |= set(files[int(keep_count):])
+    if keep_days:
+        limit_ns = (time.time() - int(keep_days) * 86400) * 1_000_000_000
+        for f, mtime_ns in candidates:
+            if mtime_ns < limit_ns:
+                drop.add(f)
+    drop.discard(files[0])
+    removed = []
+    for f in sorted(drop):
+        try:
+            f.unlink()
+            removed.append(f.name)
+        except OSError:
+            continue
+    return removed, len(files) - len(removed)
 
 
 def create_scheduled_backup(password, include_extra=True):

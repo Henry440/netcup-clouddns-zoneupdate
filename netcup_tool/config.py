@@ -85,6 +85,7 @@ acme/<CA>/account.key        ACME-Konto-Schlüssel (geheim!)  +  account.json (K
 certs/<domain>/<Zeitstempel>/  privkey.pem (geheim!), cert.pem, chain.pem, fullchain.pem, meta.json
 certs/<domain>/latest.txt    Zeitstempel der neuesten Ausstellung
 instance-backups/*.nctbackup  verschlüsselte automatische Instanz-Backups (Aufgabe „Instanz-Backup erstellen“)
+import-backups/vor-import-*  unverschlüsselte Sicherungskopie vor einem Instanz-Import (danach löschen, wenn nicht mehr benötigt)
 
 Diesen Ordner nicht weitergeben und nicht in ein Repository einchecken.
 """

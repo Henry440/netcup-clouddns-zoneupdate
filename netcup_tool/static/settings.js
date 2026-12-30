@@ -295,7 +295,7 @@
         NT.el('div', {class: 'st-ok'}, `✓ Backup gültig: ${f.name} (${(s.size / 1024).toFixed(1)} KB), erstellt ${when}`),
         NT.el('div', {}, `Enthält: ${parts.join(', ') || 'keine Daten'}`),
         NT.el('div', {}, `Domains: ${(s.domains || []).join(', ') || 'keine'} · ${c.certs || 0} Zertifikat(e) · ${c.acme_accounts || 0} ACME-Konto/Konten · ${c.tasks || 0} Aufgabe(n)`),
-        NT.el('div', {class: 'hint warn'}, 'Beim Import wird die aktuelle Instanz vollständig ersetzt. Vorher wird automatisch eine Sicherungskopie des bisherigen Datenordners neben dem Datenordner abgelegt.'));
+        NT.el('div', {class: 'hint warn'}, 'Beim Import wird die aktuelle Instanz vollständig ersetzt. Vorher wird automatisch eine Sicherungskopie des bisherigen Datenordners im Ordner import-backups/ abgelegt.'));
       $('instImport').classList.remove('hidden');
     } catch (e) { resetImport(); $('instPreview').textContent = '✗ ' + e.message; throw e; }
     finally { $('instInspect').disabled = false; }

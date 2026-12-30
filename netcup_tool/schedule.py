@@ -29,10 +29,10 @@ RUNNING = {}          # Aufgaben-ID → Startzeit
 DOMAIN_LOCKS = {}
 KINDS = {"zone_load": "Zone laden (mit Änderungserkennung)", "zone_backup": "Zone sichern (Backup)",
          "cert_renew": "Zertifikat erneuern", "cert_cleanup": "Alte Zertifikate löschen",
-         "instance_backup": "Instanz-Backup erstellen",
+         "instance_backup": "Instanz-Backup erstellen", "instance_backup_cleanup": "Alte Instanz-Backups löschen",
          "healthcheck": "Healthcheck", "record_lifetime": "Record-Lebensdauer",
          "security_check": "Security-Best-Practice-Prüfung", "api_tls": "API-TLS-Zertifikat prüfen", "dyndns": "DynDNS (IP-Update)"}
-NO_DOMAIN_KINDS = {"api_tls", "instance_backup"}      # Aufgaben ohne Domain
+NO_DOMAIN_KINDS = {"api_tls", "instance_backup", "instance_backup_cleanup"}      # Aufgaben ohne Domain
 UNITS = {"minutes": 60, "hours": 3600, "days": 86400}
 STATUS_ORDER = {"ok": 0, "info": 0, "warn": 1, "error": 2}
 
@@ -172,6 +172,9 @@ def validate_params(kind, p):
         out["after_expiry_days"] = _int(p.get("after_expiry_days"), 0, 3650, "Die Tage nach Ablauf", 10)
     elif kind == "instance_backup":
         pass
+    elif kind == "instance_backup_cleanup":
+        out["keep_count"] = _int(p.get("keep_count"), 0, 100000, "Die Anzahl der Backups", 14)
+        out["keep_days"] = _int(p.get("keep_days"), 0, 36500, "Das Höchstalter der Backups", 30)
     elif kind == "healthcheck":
         out["warn_cert_days"] = _int(p.get("warn_cert_days"), 1, 90, "Die Warnschwelle für das Zertifikat", 14)
         out["max_backup_age_days"] = _int(p.get("max_backup_age_days"), 1, 3650, "Das maximale Backup-Alter", 2)
@@ -378,6 +381,16 @@ def run_instance_backup(task):
     return "ok", f"Instanz-Backup {path.name} erstellt ({size / 1024:.1f} KB, verschlüsselt).", [str(path)]
 
 
+def run_instance_backup_cleanup(task):
+    p = task["params"]
+    removed, left = backup.prune_scheduled_backups(p.get("keep_count", 14), p.get("keep_days", 30))
+    if not removed:
+        return "ok", f"Keine alten Instanz-Backups entfernt ({left} aufbewahrt).", []
+    msg = (f"1 altes Instanz-Backup entfernt" if len(removed) == 1 else f"{len(removed)} alte Instanz-Backups entfernt") + \
+          f", {left} aufbewahrt. Das neueste Instanz-Backup bleibt immer erhalten."
+    return "ok", msg, [f"{name} → gelöscht" for name in removed]
+
+
 def run_healthcheck(task):
     domain, p = task["domain"], task["params"]
     res = []
@@ -545,7 +558,7 @@ def run_api_tls(task):
 
 RUNNERS = {"dyndns": run_dyndns, "security_check": run_security_check, "api_tls": run_api_tls, "zone_load": run_zone_load, "zone_backup": run_zone_backup,
            "cert_renew": run_cert_renew, "cert_cleanup": run_cert_cleanup, "instance_backup": run_instance_backup,
-           "healthcheck": run_healthcheck, "record_lifetime": run_record_lifetime}
+           "instance_backup_cleanup": run_instance_backup_cleanup, "healthcheck": run_healthcheck, "record_lifetime": run_record_lifetime}
 
 
 # ---------------- Ausführung ----------------
@@ -562,6 +575,8 @@ def execute(task_id, manual=False):
     try:
         with dl:
             set_transport()
+            if task.get("kind") == "instance_backup":
+                LOG.register_secret((task.get("params") or {}).get("password"))
             LOG.info("plan", f"{'Manueller' if manual else 'Geplanter'} Lauf: {task['name']}" + (f" ({task['domain']})" if task["domain"] else ""))
             status, msg, details = RUNNERS[task["kind"]](task)
     except (UserError, NetcupError) as e:

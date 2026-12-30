@@ -116,7 +116,7 @@
   <div class="row"><button id="btnSave" class="sec">Jetzt speichern</button><span class="small" id="saveInfo"></span></div>
   <p class="small">Gespeichert wird automatisch bei jeder Änderung in <code id="envPath">.netcuptool/.env</code>.</p>
   <div class="panel" id="instBackupPanel">
-    <h3 style="margin-top:0">Instanz-Backup &amp; Umzug</h3>
+    <h3 style="margin-top:0">Instanz-Backup &amp; Umzug <span data-wiki="instbackup"></span></h3>
     <p class="small">Überträgt die komplette Instanz verschlüsselt als <code>.nctbackup</code> (AES-256 + HMAC, Passwort per PBKDF2 abgeleitet).
       Enthalten sind Einstellungen, Domains inklusive Zugangsdaten, ACME-Konten und Zertifikate inklusive privater Schlüssel und Notizen.
       Das Passwort wird nirgends gespeichert und ist nicht wiederherstellbar.</p>
@@ -381,6 +381,11 @@
     <div class="kp hidden" data-kinds="instance_backup"><h4 style="margin:12px 0 4px">Instanz-Backup</h4>
       <div class="grid two"><div><label for="sc_instpw">Backup-Passwort (mindestens 8 Zeichen)</label><input id="sc_instpw" type="password" minlength="8" autocomplete="new-password"></div></div>
       <div class="small">Erstellt ein vollständiges, verschlüsseltes Backup der Instanz als <code>.nctbackup</code> in <code>instance-backups/</code> (Einstellungen, Domains/Zugangsdaten, ACME-Konten, Zertifikate inklusive privater Schlüssel und Notizen, Aufgaben, Zustand, Zonen-Backups und DKIM-Schlüssel). Frühere Instanz-Backups werden nicht mit hineinkopiert. Das Passwort wird für den Hintergrundbetrieb in <code>tasks.json</code> gespeichert (Dateirechte nur für den Benutzer).</div></div>
+
+    <div class="kp hidden" data-kinds="instance_backup_cleanup"><h4 style="margin:12px 0 4px">Aufbewahrung alter Instanz-Backups</h4>
+      <div class="grid two"><div><label for="sc_instkeepcount">Höchstens so viele aufbewahren (0 = unbegrenzt)</label><input id="sc_instkeepcount" type="number" min="0" value="14"></div>
+        <div><label for="sc_instkeepdays">Höchstalter in Tagen (0 = unbegrenzt)</label><input id="sc_instkeepdays" type="number" min="0" value="30"></div></div>
+      <div class="small">Löscht automatisch erstellte Backups in <code>instance-backups/</code>, die die Anzahl <i>oder</i> das Alter überschreiten. Das neueste Instanz-Backup bleibt immer erhalten. Manuelle Exporte im Download-Ordner werden nicht angefasst.</div></div>
 
     <div class="kp hidden" data-kinds="healthcheck"><h4 style="margin:12px 0 4px">Prüfungen <span data-wiki="healthcheck"></span></h4>
       <div class="grid two"><div><label for="sc_warncert">Zertifikat warnen ab … Tagen</label><input id="sc_warncert" type="number" min="1" value="14"></div>
