@@ -84,6 +84,7 @@ domains.json                 Domains mit API-Art und Kundennummer (Schlüssel nu
 acme/<CA>/account.key        ACME-Konto-Schlüssel (geheim!)  +  account.json (Konto-URL)
 certs/<domain>/<Zeitstempel>/  privkey.pem (geheim!), cert.pem, chain.pem, fullchain.pem, meta.json
 certs/<domain>/latest.txt    Zeitstempel der neuesten Ausstellung
+instance-backups/*.nctbackup  verschlüsselte automatische Instanz-Backups (Aufgabe „Instanz-Backup erstellen“)
 
 Diesen Ordner nicht weitergeben und nicht in ein Repository einchecken.
 """

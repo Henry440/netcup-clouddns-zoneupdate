@@ -115,6 +115,26 @@
   </div>
   <div class="row"><button id="btnSave" class="sec">Jetzt speichern</button><span class="small" id="saveInfo"></span></div>
   <p class="small">Gespeichert wird automatisch bei jeder Änderung in <code id="envPath">.netcuptool/.env</code>.</p>
+  <div class="panel" id="instBackupPanel">
+    <h3 style="margin-top:0">Instanz-Backup &amp; Umzug</h3>
+    <p class="small">Überträgt die komplette Instanz verschlüsselt als <code>.nctbackup</code> (AES-256 + HMAC, Passwort per PBKDF2 abgeleitet).
+      Enthalten sind Einstellungen, Domains inklusive Zugangsdaten, ACME-Konten und Zertifikate inklusive privater Schlüssel und Notizen.
+      Das Passwort wird nirgends gespeichert und ist nicht wiederherstellbar.</p>
+    <h4>Export</h4>
+    <div class="grid two">
+      <div><label for="inst_pw">Backup-Passwort (mindestens 8 Zeichen)</label><input id="inst_pw" type="password" minlength="8" autocomplete="new-password"></div>
+      <div><label for="inst_pw2">Passwort wiederholen</label><input id="inst_pw2" type="password" minlength="8" autocomplete="new-password"></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="inst_extra" checked><span>Auch Aufgaben, Zustand, Zonen-Backups und DKIM-Schlüssel exportieren</span></label>
+    <div class="row"><button id="instExport" class="sec">Verschlüsseltes Backup herunterladen</button><span class="small" id="instExportInfo"></span></div>
+    <h4>Import – ersetzt die aktuelle Instanz vollständig</h4>
+    <div class="grid two">
+      <div><label for="inst_file">Backup-Datei (.nctbackup)</label><input id="inst_file" type="file" accept=".nctbackup"></div>
+      <div><label for="inst_imp_pw">Backup-Passwort</label><input id="inst_imp_pw" type="password" autocomplete="off"></div>
+    </div>
+    <div class="row"><button id="instInspect" class="sec">Backup prüfen</button><button id="instImport" class="blue hidden">Instanz jetzt ersetzen …</button></div>
+    <div id="instPreview" class="small"></div>
+  </div>
 </section>
 
 <!-- 2 Zonendatei -->

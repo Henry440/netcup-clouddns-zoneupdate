@@ -233,4 +233,81 @@
     try { const d = await NT.api('test_connection'); $('testInfo').textContent = '✓ ' + d.info; }
     catch (e) { $('testInfo').textContent = '✗ ' + e.message; throw e; }
   }));
+
+  /* ---- Instanz-Backup ---- */
+  function bytesToB64(buf) {
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  function downloadB64(name, mime, b64) {
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const a = NT.el('a', {href: URL.createObjectURL(new Blob([bytes], {type: mime})), download: name});
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  let inspected = null;
+  function resetImport() {
+    inspected = null;
+    $('instImport').classList.add('hidden');
+    $('instPreview').replaceChildren();
+  }
+  $('inst_file').addEventListener('change', resetImport);
+  $('inst_imp_pw').addEventListener('input', resetImport);
+  $('instExport').addEventListener('click', NT.guard(async () => {
+    const pw = $('inst_pw').value, pw2 = $('inst_pw2').value;
+    if (pw.length < 8) throw new Error('Das Backup-Passwort muss mindestens 8 Zeichen lang sein.');
+    if (pw !== pw2) throw new Error('Die beiden Passwörter stimmen nicht überein.');
+    const btn = $('instExport'); btn.disabled = true; $('instExportInfo').textContent = 'Erstelle Backup …';
+    try {
+      const d = await NT.api('instance_export', {password: pw, include_extra: $('inst_extra').checked}, false);
+      downloadB64(d.filename, d.mime, d.b64);
+      $('inst_pw').value = ''; $('inst_pw2').value = '';
+      $('instExportInfo').textContent = `${d.filename} (${(d.size / 1024).toFixed(1)} KB) heruntergeladen.`;
+      NT.toast('Verschlüsseltes Instanz-Backup erstellt.', 'ok');
+    } finally { btn.disabled = false; if (!$('instExportInfo').textContent || $('instExportInfo').textContent === 'Erstelle Backup …') $('instExportInfo').textContent = ''; }
+  }));
+  $('instInspect').addEventListener('click', NT.guard(async () => {
+    const f = $('inst_file').files[0];
+    if (!f) throw new Error('Bitte zuerst eine .nctbackup-Datei auswählen.');
+    if (f.size > 50 * 1024 * 1024) throw new Error('Die Backup-Datei ist zu groß (maximal 50 MB).');
+    const pw = $('inst_imp_pw').value;
+    $('instPreview').textContent = 'Entschlüssele und prüfe Backup …';
+    $('instInspect').disabled = true;
+    try {
+      const b64 = bytesToB64(await f.arrayBuffer());
+      const d = await NT.api('instance_inspect', {b64: b64, password: pw}, false);
+      const s = d.summary, c = s.counts || {}, sec = s.sections || {};
+      const parts = [];
+      if (sec.settings) parts.push('Einstellungen');
+      if (sec.domains) parts.push('Domains/Zugangsdaten');
+      if (sec.acme) parts.push('ACME-Konten');
+      if (sec.certs) parts.push('Zertifikate');
+      if (sec.tasks) parts.push('Aufgaben');
+      if (sec.state) parts.push('Zustand/Verlauf');
+      if (sec.zone_backups) parts.push('Zonen-Backups');
+      if (sec.dkim) parts.push('DKIM-Schlüssel');
+      const when = s.created_at ? new Date(s.created_at).toLocaleString('de-DE') : 'unbekannt';
+      inspected = {b64: b64, password: pw, name: f.name};
+      $('instPreview').replaceChildren(
+        NT.el('div', {class: 'st-ok'}, `✓ Backup gültig: ${f.name} (${(s.size / 1024).toFixed(1)} KB), erstellt ${when}`),
+        NT.el('div', {}, `Enthält: ${parts.join(', ') || 'keine Daten'}`),
+        NT.el('div', {}, `Domains: ${(s.domains || []).join(', ') || 'keine'} · ${c.certs || 0} Zertifikat(e) · ${c.acme_accounts || 0} ACME-Konto/Konten · ${c.tasks || 0} Aufgabe(n)`),
+        NT.el('div', {class: 'hint warn'}, 'Beim Import wird die aktuelle Instanz vollständig ersetzt. Vorher wird automatisch eine Sicherungskopie des bisherigen Datenordners neben dem Datenordner abgelegt.'));
+      $('instImport').classList.remove('hidden');
+    } catch (e) { resetImport(); $('instPreview').textContent = '✗ ' + e.message; throw e; }
+    finally { $('instInspect').disabled = false; }
+  }));
+  $('instImport').addEventListener('click', NT.guard(async () => {
+    if (!inspected) return;
+    if (!confirm('Die aktuelle Instanz wird vollständig durch das Backup ersetzt.\nVorher wird automatisch eine Sicherungskopie erstellt.\n\nFortfahren?')) return;
+    const btn = $('instImport'); btn.disabled = true;
+    try {
+      const d = await NT.api('instance_import', {b64: inspected.b64, password: inspected.password}, false);
+      alert('Import erfolgreich.\n\nSicherungskopie der bisherigen Instanz:\n' + d.safety_backup + '\n\nDie Seite wird jetzt neu geladen.');
+      location.reload();
+    } finally { btn.disabled = false; }
+  }));
 })();

@@ -25,7 +25,10 @@ LOCAL = {"127.0.0.1", "localhost", "::1", "[::1]"}
 EXTRA_HOSTS = {h.strip().lower() for h in os.environ.get("NETCUPTOOL_ALLOWED_HOSTS", "").split(",") if h.strip()}
 AUTH_USER = os.environ.get("NETCUPTOOL_USER", "")
 AUTH_PASS = os.environ.get("NETCUPTOOL_PASSWORD", "")
-NO_LOG = {"/api/logs", "/api/cert_status", "/api/settings_get", "/api/acme_info"}
+NO_LOG = {"/api/logs", "/api/cert_status", "/api/settings_get", "/api/acme_info", "/api/instance_inspect"}
+LARGE_BODY_PATHS = {"/api/instance_inspect", "/api/instance_import"}
+MAX_BODY = 5_000_000
+MAX_LARGE_BODY = 80_000_000
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -93,8 +96,9 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path
         try:
             length = int(self.headers.get("Content-Length") or 0)
-            if length > 5_000_000:
-                raise UserError("Anfrage zu groß (max. 5 MB).")
+            limit = MAX_LARGE_BODY if path in LARGE_BODY_PATHS else MAX_BODY
+            if length > limit:
+                raise UserError(f"Anfrage zu groß (max. {limit // 1_000_000} MB).")
             route = ROUTES.get(path)
             if not route:
                 return self.send_json(404, {"ok": False, "error": "Unbekannter Endpunkt."})
@@ -103,8 +107,10 @@ class Handler(BaseHTTPRequestHandler):
                 payload = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:
                 raise UserError("Ungültige Anfrage (kein gültiges JSON).")
-            for k in ("apikey", "apipassword"):
+            for k in ("apikey", "apipassword", "password"):
                 LOG.register_secret(payload.get(k))
+            if isinstance(payload.get("params"), dict):
+                LOG.register_secret(payload["params"].get("password"))
             STATE.insecure = bool(payload.get("insecure"))
             try:
                 STATE.timeout = min(max(int(payload.get("timeout") or DEFAULT_TIMEOUT), 5), 600)
