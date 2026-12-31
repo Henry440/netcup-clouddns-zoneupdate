@@ -38,7 +38,7 @@ MAX_FILES = 10_000
 INSTANCE_BACKUP_DIR = DATA_DIR / "instance-backups"
 IMPORT_SAFETY_DIR = DATA_DIR / "import-backups"
 PRESERVE_ON_IMPORT = {"instance-backups", IMPORT_SAFETY_DIR.name}
-ALLOWED_EXACT = {"manifest.json", ".env", "domains.json", "tasks.json"}
+ALLOWED_EXACT = {"manifest.json", ".env", "domains.json", "tasks.json", "targets.json", "deploy_known_hosts"}
 ALLOWED_PREFIXES = ("acme/", "certs/", "state/", "backups/", "dkim/")
 _HEADER_LEN = struct.Struct(">I")
 
@@ -188,7 +188,7 @@ def _collect_files(include_extra):
             for fn in sorted(filenames):
                 add_file(Path(dirpath) / fn)
 
-    for name in (".env", "domains.json"):
+    for name in (".env", "domains.json", "targets.json", "deploy_known_hosts"):
         add_file(DATA_DIR / name)
     add_tree(DATA_DIR / "acme")
     add_tree(DATA_DIR / "certs")
@@ -274,6 +274,7 @@ def _summary(manifest, size):
             "state": any(p.startswith("state/") for p in paths),
             "zone_backups": any(p.startswith("backups/") for p in paths),
             "dkim": any(p.startswith("dkim/") for p in paths),
+            "deploy": "targets.json" in paths,
         },
     }
 

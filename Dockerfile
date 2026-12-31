@@ -1,5 +1,5 @@
 FROM python:3.12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends openssl tzdata ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends openssl tzdata ca-certificates openssh-client \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -r -u 10001 -m -d /app netcup && mkdir /data && chown netcup /data
 WORKDIR /app

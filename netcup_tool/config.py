@@ -89,6 +89,8 @@ domains.json                 Domains mit DNS-Anbieter und Zugangsdaten (Schlüss
 acme/<CA>/account.key        ACME-Konto-Schlüssel (geheim!)  +  account.json (Konto-URL)
 certs/<domain>/<Zeitstempel>/  privkey.pem (geheim!), cert.pem, chain.pem, fullchain.pem, meta.json
 certs/<domain>/latest.txt    Zeitstempel der neuesten Ausstellung
+targets.json                 Bereitstellungsziele und Domain-Zuordnungen (enthält SSH-/Stalwart-Zugangsdaten, Dateirechte 0600)
+deploy_known_hosts           bekannte SSH-Hostschlüssel (Trust on First Use)
 instance-backups/*.nctbackup  verschlüsselte automatische Instanz-Backups (Aufgabe „Instanz-Backup erstellen“)
 import-backups/vor-import-*  unverschlüsselte Sicherungskopie vor einem Instanz-Import (danach löschen, wenn nicht mehr benötigt)
 

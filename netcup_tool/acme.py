@@ -433,6 +433,19 @@ def run_issue(job, p):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         say(f"✓ Zertifikat ausgestellt, gültig bis {meta['not_after'][:10]}. Gespeichert in {out}")
+        # Automatische Bereitstellung an alle der Domain zugeordneten Ziele (Fehler brechen die Ausstellung nicht ab).
+        try:
+            from . import deploy
+            dep = deploy.auto_deploy(domain, cert_id=rid)
+        except Exception as e:  # auto_deploy fängt bereits ab; doppelte Absicherung
+            LOG.add("error", "deploy", f"Automatische Bereitstellung für {domain}: Interner Fehler: {e}")
+            dep = [{"ok": False, "target_name": "Automatische Bereitstellung", "message": f"Interner Fehler: {e}"}]
+        job["deploy"] = dep
+        for r in dep:
+            if r.get("ok"):
+                say(f"✓ Bereitstellung an {r.get('target_name')}: {r.get('message')}")
+            else:
+                say(f"⚠ Bereitstellung an {r.get('target_name')} fehlgeschlagen: {r.get('message')}")
         job["result"] = meta
         job["state"] = "ok"
     except (UserError, NetcupError) as e:

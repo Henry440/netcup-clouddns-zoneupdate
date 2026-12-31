@@ -2,7 +2,7 @@
 import base64
 import time
 
-from . import acme, apitls, backup, dyndns, caa, mailauth, mailcheck, schedule, security, state
+from . import acme, apitls, backup, deploy, dyndns, caa, mailauth, mailcheck, schedule, security, state
 from .backends import apply_changes, opened
 from .common import clean_domain, domain_hint
 from .config import (APP, ACME_CAS, DATA_DIR, DEFAULT_TTL, DOMAIN_SETTING_KEYS, SUPPORTED, acme_input, acme_settings,
@@ -388,6 +388,10 @@ ROUTES = {
     "/api/cert_list": (acme.api_cert_list, None), "/api/cert_export": (acme.api_cert_export, "Zertifikat exportieren"),
     "/api/cert_note": (acme.api_cert_note, "Zertifikat-Notiz speichern"),
     "/api/cert_delete": (acme.api_cert_delete, "Zertifikat löschen"),
+    "/api/deploy_view": (deploy.api_deploy_view, None),
+    "/api/deploy_target_save": (deploy.api_deploy_target_save, "Bereitstellungsziel speichern"),
+    "/api/deploy_target_delete": (deploy.api_deploy_target_delete, "Bereitstellungsziel löschen"),
+    "/api/deploy_run": (deploy.api_deploy_run, "Zertifikat bereitstellen"),
     "/api/mail_tls": (mailcheck.api_mail_tls, "Mailserver prüfen"),
     "/api/api_tls": (apitls.api_api_tls, "API-TLS-Zertifikat prüfen"),
     "/api/security_check": (security.api_security_check, "Sicherheitsprüfung"),

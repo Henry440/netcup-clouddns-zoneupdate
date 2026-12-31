@@ -376,6 +376,14 @@ def run_cert_renew(task):
                 msg += " Das neue Zertifikat muss dort noch eingebunden werden."
         except (UserError, NetcupError) as e:
             details = [f"Mailserver-Prüfung nicht möglich: {e}"]
+    dep = job.get("deploy") or []
+    if dep:
+        failed = [r for r in dep if not r.get("ok")]
+        if failed:
+            msg += f" Bereitstellung: {len(dep) - len(failed)} von {len(dep)} Ziel(en) erfolgreich."
+        else:
+            msg += f" An {len(dep)} Bereitstellungsziel(e) übertragen."
+        details.extend(f"Bereitstellung {r.get('target_name')}: {r.get('message')}" for r in dep)
     state.add_event(domain, "info", "cert_renew", msg, details)
     return "ok", msg, details
 

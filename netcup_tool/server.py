@@ -107,10 +107,13 @@ class Handler(BaseHTTPRequestHandler):
                 payload = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:
                 raise UserError("Ungültige Anfrage (kein gültiges JSON).")
-            for k in ("apikey", "apipassword", "password"):
+            for k in ("apikey", "apipassword", "password", "private_key", "token"):
                 LOG.register_secret(payload.get(k))
             if isinstance(payload.get("params"), dict):
                 LOG.register_secret(payload["params"].get("password"))
+            if isinstance(payload.get("target"), dict):
+                for k in ("private_key", "password", "token"):
+                    LOG.register_secret(payload["target"].get(k))
             insecure, timeout = payload.get("insecure"), payload.get("timeout")
             if insecure is None or timeout in (None, ""):
                 eff = settings_for_domain(payload.get("domain"))

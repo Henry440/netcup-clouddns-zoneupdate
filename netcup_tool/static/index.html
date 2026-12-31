@@ -43,14 +43,15 @@
     <button type="button" data-tab="mail"><span class="nav-num">03</span><span class="nav-label">Mail-Auth</span></button>
     <button type="button" data-tab="caa"><span class="nav-num">04</span><span class="nav-label">CAA</span></button>
     <button type="button" data-tab="certs"><span class="nav-num">05</span><span class="nav-label">Zertifikate</span></button>
-    <button type="button" data-tab="records"><span class="nav-num">06</span><span class="nav-label">Records</span></button>
-    <button type="button" data-tab="export"><span class="nav-num">07</span><span class="nav-label">Zone erzeugen</span></button>
-    <button type="button" data-tab="mailtls"><span class="nav-num">08</span><span class="nav-label">Mailserver</span></button>
-    <button type="button" data-tab="security"><span class="nav-num">09</span><span class="nav-label">Sicherheit</span></button>
-    <button type="button" data-tab="tasks"><span class="nav-num">10</span><span class="nav-label">Aufgaben</span></button>
-    <button type="button" data-tab="logs"><span class="nav-num">11</span><span class="nav-label">Logs</span><span id="logBadge" class="badge hidden"></span></button>
-    <button type="button" data-tab="wiki"><span class="nav-num">12</span><span class="nav-label">Wiki</span></button>
-    <button type="button" data-tab="backup"><span class="nav-num">13</span><span class="nav-label">Backup</span></button>
+    <button type="button" data-tab="deploy"><span class="nav-num">06</span><span class="nav-label">Bereitstellung</span></button>
+    <button type="button" data-tab="records"><span class="nav-num">07</span><span class="nav-label">Records</span></button>
+    <button type="button" data-tab="export"><span class="nav-num">08</span><span class="nav-label">Zone erzeugen</span></button>
+    <button type="button" data-tab="mailtls"><span class="nav-num">09</span><span class="nav-label">Mailserver</span></button>
+    <button type="button" data-tab="security"><span class="nav-num">10</span><span class="nav-label">Sicherheit</span></button>
+    <button type="button" data-tab="tasks"><span class="nav-num">11</span><span class="nav-label">Aufgaben</span></button>
+    <button type="button" data-tab="logs"><span class="nav-num">12</span><span class="nav-label">Logs</span><span id="logBadge" class="badge hidden"></span></button>
+    <button type="button" data-tab="wiki"><span class="nav-num">13</span><span class="nav-label">Wiki</span></button>
+    <button type="button" data-tab="backup"><span class="nav-num">14</span><span class="nav-label">Backup</span></button>
   </nav>
   <div class="sidebar-foot">Lokale Verwaltung</div>
 </aside>
@@ -273,7 +274,85 @@
   <div class="row"><button class="sec small" id="btnCertList">Liste aktualisieren</button></div>
 </section>
 
-<!-- 6 Records -->
+<!-- 6 Bereitstellung -->
+<section class="tab" id="tab-deploy">
+  <h2>Bereitstellung <span data-wiki="deploy"></span></h2>
+  <p class="small">Überträgt das jeweils <b>neueste</b> Zertifikat einer Domain an die zugeordneten Ziele – manuell hier oder automatisch nach jeder Ausstellung/Erneuerung.
+    Ziele und Domain-Zuordnungen sind frei konfigurierbar; mehrere Ziele pro Domain sind möglich. Auf Zielsystemen werden keine weiteren Befehle ausgeführt (kein Reload/Neustart).</p>
+  <div id="depWarn" class="hint warn hidden"></div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">Zertifikat jetzt bereitstellen</h3>
+    <div class="grid two">
+      <div><label for="dep_domain">Domain</label><select id="dep_domain"></select></div>
+      <div><label for="dep_target">Ziel</label><select id="dep_target"></select></div>
+    </div>
+    <div id="depCertInfo" class="small" style="margin-top:8px"></div>
+    <div class="row"><button id="dep_run">Jetzt bereitstellen</button><span id="depRunInfo" class="small"></span></div>
+    <div id="depResults"></div>
+  </div>
+
+  <h3>Ziele <span class="small" style="font-weight:400">(gespeichert in <code id="depFile"></code>)</span></h3>
+  <div id="depTargetList"></div>
+  <p class="small" id="depNoTargets"></p>
+
+  <div class="panel" id="depForm">
+    <h3 style="margin-top:0" id="depFormTitle">Neues Ziel</h3>
+    <div class="grid two">
+      <div><label for="dep_name">Name</label><input id="dep_name" maxlength="100" autocomplete="off" placeholder="z. B. Webserver oder Mailserver"></div>
+      <div><label for="dep_type">Typ</label><select id="dep_type"><option value="ssh">SSH/SCP (Dateien kopieren)</option><option value="stalwart">Stalwart Mailserver (JMAP)</option></select></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="dep_enabled" checked><span>Ziel aktiv – wird bei manueller und automatischer Bereitstellung berücksichtigt</span></label>
+    <label>Domain-Zuordnung (Mehrfachauswahl möglich)</label>
+    <div id="dep_domainsBox" class="row" style="margin-top:4px"></div>
+    <label for="dep_domainsExtra">Weitere Domains (kommagetrennt, optional – auch neue Domains möglich)</label>
+    <input id="dep_domainsExtra" autocomplete="off" spellcheck="false" placeholder="z. B. example.de, sub.example.de">
+
+    <div id="depSsh" class="dep-kind">
+      <h4>SSH/SCP-Verbindung</h4>
+      <div class="grid two">
+        <div><label for="dep_host">Hostname oder IP-Adresse</label><input id="dep_host" autocomplete="off" spellcheck="false" placeholder="server.example.de"></div>
+        <div><label for="dep_port">Port</label><input id="dep_port" type="number" min="1" max="65535" value="22" inputmode="numeric"></div>
+        <div><label for="dep_user">SSH-Benutzername</label><input id="dep_user" autocomplete="off" spellcheck="false" placeholder="deploy"></div>
+        <div><label for="dep_remote_dir">Zielordner (absolut, muss existieren)</label><input id="dep_remote_dir" autocomplete="off" spellcheck="false" placeholder="/etc/ssl/example.de"></div>
+      </div>
+      <label for="dep_private_key">Privater SSH-Schlüssel (vom Anwender bereitgestellt, unverschlüsselt)</label>
+      <textarea id="dep_private_key" spellcheck="false" autocomplete="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY----- …"></textarea>
+      <label for="dep_public_key">Öffentlicher SSH-Schlüssel (optional, wird nur mitgespeichert)</label>
+      <textarea id="dep_public_key" spellcheck="false" autocomplete="off" placeholder="ssh-ed25519 AAAA…"></textarea>
+      <div class="hint small">Der Hostschlüssel wird beim ersten Kontakt gelernt (Trust on First Use) und in <code id="depKnownHosts"></code> gespeichert. Der private Schlüssel wird nicht im Browser angezeigt und nur in <code>targets.json</code> (Rechte 0600) abgelegt. Es werden ausschließlich Dateien per SCP kopiert – keine Befehle, kein Reload und kein Neustart.</div>
+      <h4>Dateinamen auf dem Ziel</h4>
+      <div class="grid two">
+        <div><label for="dep_f_fullchain">fullchain.pem (Pflicht)</label><input id="dep_f_fullchain" value="fullchain.pem" autocomplete="off" spellcheck="false"></div>
+        <div><label for="dep_f_privkey">privkey.pem (Pflicht)</label><input id="dep_f_privkey" value="privkey.pem" autocomplete="off" spellcheck="false"></div>
+        <div><label for="dep_f_cert">cert.pem (optional, leer = nicht übertragen)</label><input id="dep_f_cert" value="cert.pem" autocomplete="off" spellcheck="false"></div>
+        <div><label for="dep_f_chain">chain.pem (optional, leer = nicht übertragen)</label><input id="dep_f_chain" value="chain.pem" autocomplete="off" spellcheck="false"></div>
+      </div>
+    </div>
+
+    <div id="depStalwart" class="dep-kind hidden">
+      <h4>Stalwart Mailserver 2 (JMAP)</h4>
+      <label for="dep_url">Stalwart-URL (z. B. https://mail.example.de)</label>
+      <input id="dep_url" autocomplete="off" spellcheck="false" placeholder="https://mail.example.de">
+      <div class="grid two">
+        <div><label for="dep_auth_mode">Anmeldeart</label><select id="dep_auth_mode"><option value="basic">Benutzer/Passwort (Basic)</option><option value="bearer">Bearer-Token (API-Key)</option></select></div>
+        <div><label for="dep_username">Benutzername (nur bei Basic)</label><input id="dep_username" autocomplete="off" spellcheck="false" placeholder="admin"></div>
+        <div><label for="dep_password">Passwort (nur bei Basic)</label><input id="dep_password" type="password" autocomplete="new-password"></div>
+        <div><label for="dep_token">Bearer-Token (nur bei Token)</label><input id="dep_token" type="password" autocomplete="new-password"></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="dep_insecure"><span>TLS-Zertifikat des Stalwart-Servers nicht prüfen (nur bei berechtigtem self-signed Zertifikat)</span></label>
+      <label class="chk"><input type="checkbox" id="dep_reload" checked><span>Nach dem Speichern die TLS-Zertifikate über die Stalwart-Action <code>ReloadTlsCertificates</code> neu laden</span></label>
+      <div class="small">Das Zertifikat wird als Stalwart-<code>Certificate</code>-Objekt über <code>x:Certificate/set</code> gespeichert (vollständige Kette + unverschlüsselter privater Schlüssel). Die Action lädt nur die Zertifikate neu – kein Neustart, bestehende Verbindungen bleiben erhalten. Ohne Action bzw. Reload/Neustart wird das neue Zertifikat noch nicht ausgeliefert.</div>
+    </div>
+
+    <div class="row"><button id="dep_save">Ziel speichern</button><button id="dep_reset" class="sec">Neu / Abbrechen</button></div>
+  </div>
+
+  <h3>Letzte Übertragungen</h3>
+  <div id="depStatus"></div>
+</section>
+
+<!-- 7 Records -->
 <section class="tab" id="tab-records">
   <h2>Records laden und bearbeiten</h2>
   <div class="panel">
@@ -472,7 +551,7 @@
   <div class="panel" id="instBackupPanel">
     <h3 style="margin-top:0">Instanz-Backup &amp; Umzug <span data-wiki="instbackup"></span></h3>
     <p class="small">Überträgt die komplette Instanz verschlüsselt als <code>.nctbackup</code> (AES-256 + HMAC, Passwort per PBKDF2 abgeleitet).
-      Enthalten sind Einstellungen, Domains inklusive Zugangsdaten, ACME-Konten und Zertifikate inklusive privater Schlüssel und Notizen.
+      Enthalten sind Einstellungen, Domains inklusive Zugangsdaten, Bereitstellungsziele inklusive Zugangsdaten/Schlüsseln, ACME-Konten und Zertifikate inklusive privater Schlüssel und Notizen.
       Das Passwort wird nirgends gespeichert und ist nicht wiederherstellbar.</p>
     <h4>Export</h4>
     <div class="grid two">
@@ -506,6 +585,7 @@
 <script src="/static/mail.js"></script>
 <script src="/static/caa.js"></script>
 <script src="/static/certs.js"></script>
+<script src="/static/deploy.js"></script>
 <script src="/static/export.js"></script>
 <script src="/static/mailtls.js"></script>
 <script src="/static/security.js"></script>

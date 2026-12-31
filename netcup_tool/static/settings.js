@@ -380,6 +380,7 @@
       if (sec.state) parts.push('Zustand/Verlauf');
       if (sec.zone_backups) parts.push('Zonen-Backups');
       if (sec.dkim) parts.push('DKIM-Schlüssel');
+      if (sec.deploy) parts.push('Bereitstellungsziele');
       const when = s.created_at ? new Date(s.created_at).toLocaleString('de-DE') : 'unbekannt';
       inspected = {b64: b64, password: pw, name: f.name};
       $('instPreview').replaceChildren(
