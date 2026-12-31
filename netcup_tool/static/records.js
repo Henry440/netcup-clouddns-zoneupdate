@@ -2,7 +2,7 @@
 /* Tab 6: Records laden, bearbeiten, übertragen, prüfen – unabhängig von einer Zonendatei */
 (function () {
   const TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'TLSA', 'DS', 'SSHFP', 'OPENPGPKEY', 'SMIMEA'];
-  const typesFor = () => { const i = NT.providerInfo(); return i && i.supported && i.supported.length ? i.supported : TYPES; };
+  const typesFor = () => { const i = NT.providerInfo(); const t = i && i.supported && i.supported.length ? i.supported : TYPES; return t.filter(x => x !== 'NS' && x !== 'SOA'); };
   const views = new WeakMap();
   const el = NT.el;
   NT.fqdn = host => {

@@ -7,13 +7,15 @@ from pathlib import Path
 
 from .errors import UserError
 from .providers import (SUPPORTED, all_secret_fields, normalize_provider, provider_field_keys,
-                        provider_fields, provider_meta)
+                        provider_fields)
 
 API = os.environ.get("NETCUP_API", "https://api.netcup.com/v1").rstrip("/")
 
 
 LEGACY_API = os.environ.get("NETCUP_LEGACY_API",
                             "https://ccp.netcup.net/run/webservice/servers/endpoint.php?JSON")
+
+IPV64_API = os.environ.get("IPV64_API", "https://ipv64.net/api/v2").rstrip("/")
 
 
 # Optional: eigene CA-Datei (z. B. Zertifikat der Firewall mit TLS-Inspektion): set NETCUP_CA_BUNDLE=C:\pfad\ca.pem
@@ -209,7 +211,6 @@ def validate_profile(d, save_key):
     if not DOMAIN_RE.match(dom):
         raise UserError(f"'{dom}' ist keine gültige Domain.")
     provider = normalize_provider(d.get("provider"), d.get("api"))
-    meta = provider_meta(provider)
     fields = {}
     for f in provider_fields(provider):
         key = f["key"]
@@ -218,7 +219,7 @@ def validate_profile(d, save_key):
             val = val.strip()
             if val and not val.isdigit():
                 raise UserError("Die Kundennummer darf nur aus Ziffern bestehen.")
-        if save_key or not f.get("secret", key in meta["secret_fields"]):
+        if save_key or not f.get("secret", False):
             fields[key] = val
     p = {"domain": dom, "provider": provider}
     p.update(fields)

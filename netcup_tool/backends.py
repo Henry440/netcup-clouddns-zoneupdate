@@ -4,6 +4,7 @@ from collections import Counter
 from .cloud_api import CloudBackend
 from .common import clean_domain
 from .errors import ApiError, NetcupError, UserError
+from .ipv64_api import Ipv64Backend
 from .legacy_api import LegacyBackend
 from .providers import normalize_provider, provider_meta
 from .records import key_of
@@ -11,6 +12,7 @@ from .records import key_of
 BACKENDS = {
     "netcup-cloud": CloudBackend,
     "netcup-legacy": LegacyBackend,
+    "ipv64": Ipv64Backend,
 }
 
 
@@ -39,7 +41,8 @@ def with_backend(payload, fn):
 
 
 def _apply_create(be, r):
-    """Einzelnen Eintrag anlegen, ggf. mit alternativer rdata-Schreibweise."""
+    """Einzelnen Eintrag anlegen, ggf. mit alternativer rdata-Schreibweise.
+    409 (z. B. Duplikat/CNAME-Konflikt) wird nicht als Variante wiederholt, sonst entstünden Duplikate."""
     last = None
     variants = be.variants(r) or [r["rdata"]]
     for n in range(max(1, len(variants))):
@@ -47,6 +50,8 @@ def _apply_create(be, r):
             be.apply([(r, n)], [])
             return True, ""
         except ApiError as e:
+            if e.status == 409:
+                return False, str(e)
             if e.status not in (400, 422):
                 raise
             last = str(e)
@@ -54,12 +59,12 @@ def _apply_create(be, r):
 
 
 def _apply_delete(be, e):
-    """Einen Eintrag löschen. 400/404/422 werden gemeldet und beim Abgleich bewertet."""
+    """Einen Eintrag löschen. 400/404/409/422 werden gemeldet und beim Abgleich bewertet."""
     try:
         be.apply([], [e])
         return True, ""
     except ApiError as e:
-        if e.status in (400, 404, 422):
+        if e.status in (400, 404, 409, 422):
             return False, str(e)
         raise
 
@@ -119,7 +124,8 @@ def _apply_non_atomic(be, creates, deletes):
         return [i for i, d in enumerate(deletes) if _present_delete(d, actual_records)]
 
     retry_creates = [i for i in _missing_creates(actual) if not create_ok.get(i)]
-    retry_deletes = _pending_deletes(actual)
+    # Nur fehlgeschlagene Schritte nachziehen; ein bereits erfolgreicher Schritt wird nicht blind wiederholt.
+    retry_deletes = [i for i in _pending_deletes(actual) if i in delete_msgs]
     if retry_creates or retry_deletes:
         for i in retry_creates:
             ok, msg = _apply_create(be, creates[i])

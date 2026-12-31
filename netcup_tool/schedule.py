@@ -503,6 +503,7 @@ def run_record_lifetime(task, force_dry=False):
     domain, p = task["domain"], task["params"]
     c = conn(domain)
     be = opened(c)
+    final_records = None
     try:
         recs, _ = be.load()
         tm = be.ttl_matters
@@ -535,14 +536,20 @@ def run_record_lifetime(task, force_dry=False):
                 n = normalize_record(n, domain)
                 creates.append(n)
         results, info = apply_changes(be, creates, deletes)
+        final_records = getattr(be, "last_loaded", None)
         errs = [r["message"] for r in results if r and r["status"] == "error"]
         errs += list(getattr(be, "last_errors", []) or [])
         if errs:
+            if final_records is not None:   # finalen Ist-Stand auch bei offenen Differenzen merken
+                state.observe(domain, final_records, tm)
             return "error", f"Ändern fehlgeschlagen: {errs[0]}", lines
     finally:
         be.close()
-    gone = {id(e) for e in deletes}
-    now_set = [e for e in recs if id(e) not in gone] + [{"name": n["hostname"], "type": n["type"], "rdata": n["rdata"], "ttl": n["ttl"]} for n in creates]
+    if final_records is not None:
+        now_set = final_records
+    else:
+        gone = {id(e) for e in deletes}
+        now_set = [e for e in recs if id(e) not in gone] + [{"name": n["hostname"], "type": n["type"], "rdata": n["rdata"], "ttl": n["ttl"]} for n in creates]
     state.observe(domain, now_set, tm)
     msg = f"{len(deletes)} Record(s) gemäß Lebensdauer-Regeln bearbeitet ({info})"
     state.add_event(domain, "warn", "lifetime", msg, lines[:40])

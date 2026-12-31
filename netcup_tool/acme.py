@@ -445,7 +445,10 @@ def run_issue(job, p):
                     keys = {rec_key(r["hostname"], "TXT", r["rdata"]) for r in created}
                     dels = [e for e in ex if e["type"] == "TXT" and rec_key(e["name"], e["type"], e["rdata"]) in keys]
                     if dels:
-                        be.apply([], dels)
+                        apply_changes(be, [], dels)
+                        errs = list(getattr(be, "last_errors", []) or [])
+                        if errs:
+                            raise NetcupError(errs[0])
                     return len(dels)
                 n = with_backend(pl, rm)
                 say(f"Challenge-Einträge wieder entfernt ({n}).")

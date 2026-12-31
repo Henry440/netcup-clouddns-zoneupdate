@@ -11,7 +11,7 @@ PROVIDERS = {
         "hint": "CloudDNS-API: Der API-Key stammt aus dem netcup Customer Control Panel "
                 "(Stammdaten → API). Änderungen werden atomar als Changeset übertragen.",
         "fields": [
-            {"key": "apikey", "label": "API-Key", "type": "password"},
+            {"key": "apikey", "label": "API-Key", "type": "password", "secret": True},
         ],
         "secret_fields": ("apikey",),
         "ttl_matters": True,
@@ -25,7 +25,7 @@ PROVIDERS = {
         "hint": "Legacy-API (CCP): Kundennummer, API-Key und API-Passwort (CCP → Stammdaten → API). "
                 "Die Legacy-API kennt keine TTL pro Eintrag und keine atomaren Änderungen.",
         "fields": [
-            {"key": "apikey", "label": "API-Key", "type": "password"},
+            {"key": "apikey", "label": "API-Key", "type": "password", "secret": True},
             {"key": "customer", "label": "Kundennummer (Legacy)", "type": "text"},
             {"key": "apipassword", "label": "API-Passwort (Legacy)", "type": "password"},
         ],
@@ -34,6 +34,20 @@ PROVIDERS = {
         "atomic": True,
         "badge": "warn",
         "supported": SUPPORTED,
+    },
+    "ipv64": {
+        "label": "IPv64.net",
+        "short": "IPv64",
+        "hint": "IPv64.net API v2: API-Key aus Account → API. Die TTL ist fest 60 Sekunden und wird nicht pro "
+                "Eintrag verglichen. Änderungen werden einzeln übertragen und danach mit der Zone abgeglichen.",
+        "fields": [
+            {"key": "apikey", "label": "API-Key (IPv64.net)", "type": "password", "secret": True},
+        ],
+        "secret_fields": ("apikey",),
+        "ttl_matters": False,
+        "atomic": False,
+        "badge": "ok",
+        "supported": frozenset({"A", "AAAA", "CAA", "CNAME", "MX", "NS", "SRV", "TLSA", "TXT"}),
     },
 }
 
@@ -95,6 +109,7 @@ def provider_list():
             "id": pid, "label": m["label"], "short": m["short"], "hint": m["hint"],
             "fields": [dict(f) for f in m["fields"]],
             "ttl_matters": bool(m["ttl_matters"]),
+            "atomic": bool(m["atomic"]),
             "badge": m["badge"], "supported": sorted(m["supported"]),
         })
     return out

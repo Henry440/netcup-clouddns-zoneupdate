@@ -28,7 +28,10 @@ def transport(req, what):
         with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as e:
-        return e.code, e.read()
+        try:
+            return e.code, e.read()
+        finally:
+            e.close()
     except urllib.error.URLError as e:
         if isinstance(e.reason, (TimeoutError, socket.timeout)):
             raise NetcupError(timeout_msg)
