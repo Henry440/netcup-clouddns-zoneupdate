@@ -6,6 +6,8 @@ import urllib.parse
 from pathlib import Path
 
 from .errors import UserError
+from .providers import (SUPPORTED, all_secret_fields, normalize_provider, provider_field_keys,
+                        provider_fields, provider_meta)
 
 API = os.environ.get("NETCUP_API", "https://api.netcup.com/v1").rstrip("/")
 
@@ -18,9 +20,6 @@ LEGACY_API = os.environ.get("NETCUP_LEGACY_API",
 CA_BUNDLE = os.environ.get("NETCUP_CA_BUNDLE")
 
 
-# Typen laut OpenAPI-Spezifikation (SOA ist nicht enthalten)
-SUPPORTED = {"A", "AAAA", "CAA", "CNAME", "DS", "MX", "NS", "OPENPGPKEY", "SRV",
-             "SMIMEA", "SSHFP", "TLSA", "TXT"}
 
 
 CLASSES = {"IN", "CH", "HS"}
@@ -80,7 +79,7 @@ ENV_PREFIX = "NCTOOL_"
 README_TEXT = """Datenordner des netcup Zonen-Import-Tools
 ==========================================
 .env                         Einstellungen (ohne API-Key, solange „Key in .env speichern“ aus ist)
-domains.json                 Domains mit API-Art und Kundennummer (Schlüssel nur, wenn „Key speichern“ an ist)
+domains.json                 Domains mit DNS-Anbieter und Zugangsdaten (Schlüssel nur, wenn „Key speichern“ an ist)
 acme/<CA>/account.key        ACME-Konto-Schlüssel (geheim!)  +  account.json (Konto-URL)
 certs/<domain>/<Zeitstempel>/  privkey.pem (geheim!), cert.pem, chain.pem, fullchain.pem, meta.json
 certs/<domain>/latest.txt    Zeitstempel der neuesten Ausstellung
@@ -209,17 +208,30 @@ def validate_profile(d, save_key):
     dom = str(d.get("domain") or "").strip().lower().rstrip(".")
     if not DOMAIN_RE.match(dom):
         raise UserError(f"'{dom}' ist keine gültige Domain.")
-    api = str(d.get("api") or "cloud")
-    if api not in ("cloud", "legacy"):
-        raise UserError(f"Unbekannte API '{api}'.")
-    cust = str(d.get("customer") or "").strip()
-    if cust and not cust.isdigit():
-        raise UserError("Die Kundennummer darf nur aus Ziffern bestehen.")
-    p = {"domain": dom, "api": api, "customer": cust}
-    if save_key:
-        p["apikey"] = str(d.get("apikey") or "")
-        p["apipassword"] = str(d.get("apipassword") or "")
+    provider = normalize_provider(d.get("provider"), d.get("api"))
+    meta = provider_meta(provider)
+    fields = {}
+    for f in provider_fields(provider):
+        key = f["key"]
+        val = str(d.get(key) or "")
+        if key == "customer":
+            val = val.strip()
+            if val and not val.isdigit():
+                raise UserError("Die Kundennummer darf nur aus Ziffern bestehen.")
+        if save_key or not f.get("secret", key in meta["secret_fields"]):
+            fields[key] = val
+    p = {"domain": dom, "provider": provider}
+    p.update(fields)
     return p
+
+
+def _normalize_stored_profile(p):
+    provider = normalize_provider(p.get("provider"), p.get("api"))
+    out = {"domain": str(p["domain"]), "provider": provider}
+    for key in provider_field_keys(provider):
+        if key in p:
+            out[key] = str(p.get(key, ""))
+    return out
 
 
 def read_domains():
@@ -231,17 +243,24 @@ def read_domains():
     out = {}
     for p in data.get("domains", []) if isinstance(data, dict) else []:
         if isinstance(p, dict) and DOMAIN_RE.match(str(p.get("domain", ""))):
-            out[p["domain"]] = {k: str(p.get(k, "")) for k in ("domain", "api", "customer", "apikey", "apipassword") if k in p}
+            try:
+                out[p["domain"]] = _normalize_stored_profile(p)
+            except UserError:
+                continue
     return out
 
 
 def write_domains(doms, save_key):
     items = []
+    secrets = set(all_secret_fields())
     for dom in sorted(doms):
         p = dict(doms[dom])
+        provider = normalize_provider(p.get("provider"), p.get("api"))
+        p["provider"] = provider
+        p.pop("api", None)
         if not save_key:
-            p.pop("apikey", None)
-            p.pop("apipassword", None)
+            for key in secrets:
+                p.pop(key, None)
         items.append(p)
     write_private(DOMAINS_FILE, json.dumps({"domains": items}, indent=2, ensure_ascii=False))
 

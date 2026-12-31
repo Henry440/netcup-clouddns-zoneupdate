@@ -74,6 +74,6 @@
     });
     NT.setRows(NT.rows.filter(r => r.type !== 'CAA' || r.immutable).concat(next));
     dirty = false;
-    NT.toast(`${next.length} CAA-Einträge ins Record-Set übernommen. Mit „Übertragen“ (Seitenleiste) werden sie zu netcup geschrieben.`, 'ok');
+    NT.toast(`${next.length} CAA-Einträge ins Record-Set übernommen. Mit „Übertragen“ (Seitenleiste) werden sie an den Anbieter geschrieben.`, 'ok');
   }));
 })();

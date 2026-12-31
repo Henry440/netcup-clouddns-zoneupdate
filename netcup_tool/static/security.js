@@ -40,7 +40,7 @@
     const dom = $('domain').value.trim();
     if (!dom) throw new Error('Bitte in der Seitenleiste die Domain eintragen.');
     const src = document.querySelector('input[name=sec_src]:checked').value;
-    if (src === 'table' && !NT.rows.length) throw new Error('Tab „Records“ ist leer – dort zuerst die Zone laden oder „Frisch von netcup laden“ wählen.');
+    if (src === 'table' && !NT.rows.length) throw new Error('Tab „Records“ ist leer – dort zuerst die Zone laden oder „Frisch vom Anbieter laden“ wählen.');
     $('sec_out').replaceChildren(el('div', {class: 'small'}, 'Prüfe …'));
     const extra = {live: $('sec_live').checked, domain: dom};
     if (src === 'table') extra.records = NT.payloadRows();

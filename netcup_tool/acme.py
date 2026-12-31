@@ -26,6 +26,7 @@ from .caa import caa_allows, caa_parse
 from .common import clean_domain
 from .crypto import b64u, gen_key, openssl
 from .errors import NetcupError, UserError
+from .providers import normalize_provider, provider_label
 from .records import key_of, normalize_record, rec_key
 from .tasks import LOG, TASKS
 from .transport import STATE, ssl_context
@@ -281,6 +282,7 @@ def run_issue(job, p):
         LOG.add("error" if msg.startswith("✗") else "warn" if msg.startswith("⚠") else "info", "acme", msg)
 
     domain, names, s, pl = p["domain"], p["names"], p["s"], p["payload"]
+    provider_name = provider_label(normalize_provider(pl.get("provider"), pl.get("api")))
     directory, ca_domain = ca_info(s)
     created = []
     be0 = None
@@ -289,7 +291,7 @@ def run_issue(job, p):
         if not s["acme_email"]:
             say("Hinweis: Keine Konto-E-Mail gesetzt – die CA kann bei Ablauf nicht warnen.")
         # 1. Vorprüfung der Zone
-        say("Prüfe die Zone bei netcup (Domain, Zugang, CAA, vorhandene Challenge-Einträge) …")
+        say(f"Prüfe die Zone bei {provider_name} (Domain, Zugang, CAA, vorhandene Challenge-Einträge) …")
         be0 = opened(pl)  # eine Sitzung für Vorprüfung und Anlegen der Challenges
         existing, _ = be0.load()
         chosts = {challenge_host(n, domain) for n in names}
@@ -345,6 +347,7 @@ def run_issue(job, p):
                     for _, h_, v, _, _ in todo]
             say("Lege Challenge-Einträge an: " + ", ".join(f"{r['hostname']} ({n[4]})" for r, n in zip(recs, todo)))
             have = {key_of(e, False) for e in existing}  # Stand der Vorprüfung, kein erneutes Laden nötig
+            created = recs
             try:
                 add_res = apply_changes(be0, [r for r in recs if key_of(r, False) not in have], [])[0]
             finally:
@@ -353,7 +356,6 @@ def run_issue(job, p):
             for r in add_res:
                 if r["status"] == "error":
                     raise NetcupError("Challenge-Eintrag konnte nicht angelegt werden: " + r["message"])
-            created = recs
             items = {}
             for _, h_, v, _, _ in todo:
                 items.setdefault(f"{h_}.{domain}", set()).add(v)

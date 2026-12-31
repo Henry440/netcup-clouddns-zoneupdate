@@ -10,6 +10,8 @@ from .config import (APP, ACME_CAS, DATA_DIR, DEFAULT_TTL, SUPPORTED, acme_setti
                      write_domains, write_env)
 from .crypto import gen_key, have_openssl, openssl
 from .errors import UserError
+from .providers import (normalize_provider, provider_field_keys, provider_label, provider_list, provider_meta,
+                        secret_fields, supported_types)
 from .records import (check_record, diff_sets, is_system, key_of, merge_zone, normalize_record, plan_changes)
 from .tasks import LOG, TASKS
 from .zonefile import export_zone, parse_zone, txt_rdata
@@ -18,9 +20,16 @@ from .zonefile import export_zone, parse_zone, txt_rdata
 # ---------------- Einstellungen ----------------
 
 def domain_list(save_key):
-    return [{"domain": p["domain"], "api": p.get("api", "cloud"), "customer": p.get("customer", ""),
-             "apikey": p.get("apikey", "") if save_key else "", "apipassword": p.get("apipassword", "") if save_key else "",
-             "has_key": bool(p.get("apikey"))} for p in read_domains().values()]
+    out = []
+    for p in read_domains().values():
+        provider = normalize_provider(p.get("provider"), p.get("api"))
+        secret = set(secret_fields(provider))
+        item = {"domain": p["domain"], "provider": provider,
+                "has_key": any(bool(p.get(k)) for k in secret)}
+        for key in provider_field_keys(provider):
+            item[key] = p.get(key, "") if (save_key or key not in secret) else ""
+        out.append(item)
+    return out
 
 
 def api_settings_get(payload):
@@ -28,7 +37,7 @@ def api_settings_get(payload):
     env = read_env()
     return {"settings": env, "domains": domain_list(env["save_key"] == "1"), "first_run": APP["first_run"], "dir": str(DATA_DIR),
             "openssl": have_openssl(), "cas": {k: v[0] for k, v in ACME_CAS.items()},
-            "supported": sorted(SUPPORTED)}
+            "supported": sorted(SUPPORTED), "providers": provider_list()}
 
 
 def api_settings_save(payload):
@@ -40,8 +49,10 @@ def api_settings_save(payload):
     if prof and str(prof.get("domain") or "").strip():
         p = validate_profile(prof, keep)
         old = doms.get(p["domain"], {})
-        if keep and not p.get("apikey") and old.get("apikey"):  # leeres Feld überschreibt keinen gespeicherten Key
-            p["apikey"], p["apipassword"] = old["apikey"], p.get("apipassword") or old.get("apipassword", "")
+        if keep and old.get("provider") == p["provider"]:
+            for key in secret_fields(p["provider"]):  # leeres Feld überschreibt keinen gespeicherten Key
+                if not p.get(key) and old.get(key):
+                    p[key] = old[key]
         doms[p["domain"]] = p
     write_domains(doms, keep)   # ohne „Key speichern“ werden vorhandene Schlüssel entfernt
     write_env(new)
@@ -73,13 +84,18 @@ def api_test_connection(payload):
         existing, info = be.load()
     finally:
         be.close()
-    return {"info": f"Verbindung ok: Domain {clean_domain(payload)} gefunden, {len(existing)} Einträge ({info})."}
+    return {"info": f"Verbindung ok: Domain {clean_domain(payload)} bei {provider_label(normalize_provider(payload.get('provider'), payload.get('api')))} "
+                    f"gefunden, {len(existing)} Einträge ({info})."}
 
 
 # ---------------- Records (Soll/Ist) ----------------
 
+def _provider(payload):
+    return normalize_provider(payload.get("provider"), payload.get("api"))
+
+
 def ttl_matters(payload):
-    return (payload.get("api") or "cloud") != "legacy"
+    return bool(provider_meta(_provider(payload))["ttl_matters"])
 
 
 def rec_out(e, domain):
@@ -91,10 +107,11 @@ def rec_out(e, domain):
 def get_rows(payload, field="records", strict=True):
     domain = domain_hint(payload)
     out = []
+    allowed = supported_types(_provider(payload))
     for r in payload.get(field) or []:
         n = normalize_record(r, domain)
         n["immutable"] = is_system(r)
-        err = None if n["immutable"] else check_record(n)   # Systemeinträge (SOA/NS) werden nie geprüft oder übertragen
+        err = None if n["immutable"] else check_record(n, allowed)   # Systemeinträge (SOA/NS) werden nie geprüft oder übertragen
         if err and strict:
             raise UserError(f"Eintrag '{n['hostname']}' ({n['type']}): {err}.")
         out.append(n)
@@ -118,22 +135,24 @@ def api_records_load(payload):
             state.report_changes(domain, rep, "Zone geladen")
     except OSError:
         pass
-    return {"records": recs, "info": f"{len(recs)} Einträge von netcup geladen ({info}).{changes}"}
+    return {"records": recs, "info": f"{len(recs)} Einträge von {provider_label(_provider(payload))} geladen ({info}).{changes}"}
 
 
 def api_records_check(payload):
     domain = domain_hint(payload)
+    allowed = supported_types(_provider(payload))
     out = []
     for r in payload.get("records") or []:
         n = normalize_record(r, domain)
-        out.append({**n, "error": "" if is_system(r) else check_record(n), "immutable": is_system(r)})
+        out.append({**n, "error": "" if is_system(r) else check_record(n, allowed), "immutable": is_system(r)})
     return {"records": out}
 
 
 def api_records_diff(payload):
     desired = get_rows(payload, strict=False)
     base = get_rows(payload, "base", strict=False)
-    valid = [(i, r) for i, r in enumerate(desired) if r["immutable"] or not check_record(r)]
+    allowed = supported_types(_provider(payload))
+    valid = [(i, r) for i, r in enumerate(desired) if r["immutable"] or not check_record(r, allowed)]
     plan = plan_changes([r for _, r in valid], base, ttl_matters(payload))
     items = [{"state": "invalid", "message": ""} for _ in desired]
     for (i, _), it in zip(valid, plan["items"]):
@@ -149,6 +168,7 @@ def api_records_apply(payload):
     desired = [all_desired[i] for i in uidx]
     base = [b for b in get_rows(payload, "base", strict=False) if not is_system(b)]
     tm = ttl_matters(payload)
+    provider = _provider(payload)
     be = opened(payload)
     try:
         fresh_all, info = be.load()       # immer frisch laden: nur löschen, was der Benutzer entfernt hat
@@ -167,8 +187,10 @@ def api_records_apply(payload):
                 used.add(j)
         states, _ = diff_sets(desired, [e for j, e in enumerate(fresh) if j not in used], tm)
         idx = [i for i, s in enumerate(states) if s == "new"]
-        LOG.info("netcup", f"{domain}: {len(idx)} anlegen, {len(deletes)} löschen (SOA/NS bleiben unangetastet)")
+        LOG.info(provider, f"{domain}: {len(idx)} anlegen, {len(deletes)} löschen (SOA/NS bleiben unangetastet)")
         results, msg = apply_changes(be, [desired[i] for i in idx], deletes)
+        final_records = getattr(be, "last_loaded", None)
+        delete_errors = list(getattr(be, "last_errors", []) or [])
     finally:
         be.close()
     out = [{"status": "same", "message": "Unverändert"} for _ in all_desired]
@@ -177,15 +199,18 @@ def api_records_apply(payload):
             out[i] = {"status": "same", "message": "Systemeintrag – wird nie übertragen"}
     for i, r in zip(idx, results):
         out[uidx[i]] = r
-    try:   # eigene Änderungen nicht später als „Änderung bei netcup“ melden
-        gone_ids = {id(e) for e in deletes}
-        known = [e for e in fresh_all if id(e) not in gone_ids] + [
-            {"name": desired[i]["hostname"], "type": desired[i]["type"], "rdata": desired[i]["rdata"], "ttl": desired[i]["ttl"]}
-            for i, r in zip(idx, results) if r and r["status"] == "ok"]
+    try:   # eigene Änderungen nicht später als „Änderung beim Anbieter“ melden
+        if final_records is not None:
+            known = final_records   # frisch vom Anbieter nach dem Abgleich geladen
+        else:
+            gone_ids = {id(e) for e in deletes}
+            known = [e for e in fresh_all if id(e) not in gone_ids] + [
+                {"name": desired[i]["hostname"], "type": desired[i]["type"], "rdata": desired[i]["rdata"], "ttl": desired[i]["ttl"]}
+                for i, r in zip(idx, results) if r and r["status"] == "ok"]
         state.observe(domain, known, tm)
     except OSError:
         pass
-    return {"results": out, "info": msg, "created": len(idx), "deleted": len(deletes)}
+    return {"results": out, "info": msg, "created": len(idx), "deleted": len(deletes), "errors": delete_errors}
 
 
 def api_records_verify(payload):

@@ -3,27 +3,35 @@
 (function () {
   let loaded = false, timer = null, cur = '';
   let menuOpen = false, menuAll = true, menuNames = [], menuActive = -1, choosing = false, choosingTimer = null;
-  const HINT = {
-    cloud: 'CloudDNS-API: Der API-Key stammt aus dem netcup Customer Control Panel (Stammdaten → API). Änderungen werden atomar als Changeset übertragen.',
-    legacy: 'Legacy-API (CCP): Kundennummer, API-Key und API-Passwort (CCP → Stammdaten → API). Die Legacy-API kennt keine TTL pro Eintrag und keine atomaren Änderungen.',
-  };
-  const LABEL = {cloud: 'CloudDNS', legacy: 'Legacy'};
   const norm = d => d.trim().toLowerCase().replace(/\.$/, '');
   const savedDomains = () => Object.keys(NT.profiles).sort((a, b) => a.localeCompare(b, 'de'));
-  NT.profiles = {};   // Domain → {api, customer, apikey, apipassword} (Sitzung + gespeicherte)
+  const metaOf = id => (NT.providers || {})[id] || null;
+  const chipFor = p => {
+    const m = metaOf(p.provider || 'netcup-cloud');
+    return NT.el('span', {class: 'chip ' + ((m && m.badge) || 'ok')}, (m && (m.short || m.label)) || p.provider || '');
+  };
+  NT.profiles = {};   // Domain → {provider, customer, apikey, apipassword} (Sitzung + gespeicherte)
   NT.acmeSettings = () => ({acme_email: $('s_email').value, acme_ca: $('s_ca').value, acme_directory: $('s_dir').value,
     key_type: $('s_keytype').value, acme_ttl: $('s_acmettl').value, dns_check: $('s_dnscheck').value, dns_wait: $('s_dnswait').value, dns_interval: $('s_dnsint').value});
   const globals = () => ({...NT.acmeSettings(), domain: cur, timeout: $('timeout').value,
     default_ttl: $('defttl').value, insecure: $('insecure').checked, save_key: $('saveKey').checked});
-  const fields = () => ({api: $('api').value, customer: $('customer').value, apikey: $('apikey').value, apipassword: $('apipassword').value});
+  const fields = () => ({provider: $('provider').value, customer: $('customer').value, apikey: $('apikey').value, apipassword: $('apipassword').value});
   const remember = () => { if (cur) NT.profiles[cur] = {...(NT.profiles[cur] || {}), ...fields()}; };
 
-  function applyApi() {
-    const legacy = $('api').value === 'legacy';
-    document.querySelectorAll('.legacy').forEach(e => e.classList.toggle('hidden', !legacy));
-    $('apiHint').textContent = HINT[$('api').value];
-    $('apiBadge').textContent = cur ? LABEL[$('api').value] : '';
-    $('apiBadge').className = 'chip ' + ($('api').value === 'legacy' ? 'warn' : 'ok');
+  function applyProvider() {
+    const id = $('provider').value;
+    const meta = metaOf(id);
+    const keys = new Set(((meta && meta.fields) || []).map(f => f.key));
+    document.querySelectorAll('[data-cred]').forEach(e => e.classList.toggle('hidden', !!meta && !keys.has(e.dataset.cred)));
+    if (meta) meta.fields.forEach(f => {
+      const lbl = document.querySelector('[data-label="' + f.key + '"]');
+      if (lbl) lbl.textContent = f.label;
+      const inp = $(f.key);
+      if (inp && f.type) inp.type = f.type;
+    });
+    $('apiHint').textContent = meta ? meta.hint : '';
+    $('apiBadge').textContent = cur ? ((meta && (meta.short || meta.label)) || id) : '';
+    $('apiBadge').className = 'chip ' + ((meta && meta.badge) || 'ok');
     $('accDomain').textContent = cur || '–';
   }
   function setMenuActive(i) {
@@ -50,7 +58,7 @@
         role: 'option', 'aria-selected': n === cur ? 'true' : 'false', 'data-domain': n},
         NT.el('span', {class: 'domain-option-name'}, n),
         n === cur ? NT.el('span', {class: 'domain-current', title: 'Aktive Domain', 'aria-label': 'Aktiv'}, '✓') : '',
-        NT.el('span', {class: 'chip ' + (p.api === 'legacy' ? 'warn' : 'ok')}, LABEL[p.api] || p.api || ''));
+        chipFor(p));
     }));
   }
   function openDomainMenu(all) {
@@ -89,7 +97,7 @@
     const rows = names.map(n => {
       const p = NT.profiles[n];
       return NT.el('div', {class: 'rrow dom-row' + (n === cur ? ' new' : '')},
-        NT.el('div', {}, NT.el('b', {}, n), ' ', NT.el('span', {class: 'chip ' + (p.api === 'legacy' ? 'warn' : 'ok')}, LABEL[p.api] || p.api),
+        NT.el('div', {}, NT.el('b', {}, n), ' ', chipFor(p),
           NT.el('span', {class: 'small'}, ' ' + (p.apikey ? '· Key vorhanden' : '· Key fehlt (bitte eintragen)'))),
         NT.el('div', {class: 'f-act'},
           n === cur ? NT.el('span', {class: 'small st-ok'}, 'aktiv') : NT.el('button', {class: 'sec small', onclick: () => switchDomain(n)}, 'Wählen'),
@@ -134,30 +142,34 @@
     const known = NT.profiles[next];
     cur = next; $('domain').value = cur;
     if (known) {
-      $('api').value = known.api || 'cloud'; $('customer').value = known.customer || '';
+      $('provider').value = known.provider || 'netcup-cloud'; $('customer').value = known.customer || '';
       $('apikey').value = known.apikey || ''; $('apipassword').value = known.apipassword || '';
       if (!known.apikey) NT.toast(`Für ${cur} ist noch kein API-Key eingetragen (Tab Einstellungen).`, 'err');
     } else if (cur) {
       NT.toast(`Neue Domain ${cur}: Der Zugang der bisherigen Domain wurde als Vorlage übernommen – bei Bedarf in den Einstellungen ändern.`, 'ok');
     }
-    resetState(); applyApi(); renderDomains(); NT.emit('domain'); later();
+    resetState(); applyProvider(); renderDomains(); NT.emit('domain'); later();
   }
   async function removeDomain(n) {
-    if (!confirm(`${n} aus der Domainliste entfernen? (Bei netcup wird nichts geändert; Zertifikate im Datenordner bleiben erhalten.)`)) return;
+    if (!confirm(`${n} aus der Domainliste entfernen? (Beim Anbieter wird nichts geändert; Zertifikate im Datenordner bleiben erhalten.)`)) return;
     await NT.api('domain_delete', {domain: n}, false);
     delete NT.profiles[n];
     if (n === cur) { cur = ''; $('domain').value = ''; resetState(); NT.emit('domain'); }
-    applyApi(); renderDomains(); later();
+    applyProvider(); renderDomains(); later();
   }
 
   NT.on('init', NT.guard(async () => {
     const d = await NT.api('settings_get', {}, false);
     const s = d.settings;
+    NT.providers = {};
+    (d.providers || []).forEach(p => { NT.providers[p.id] = p; });
+    const psel = $('provider');
+    psel.replaceChildren(...(d.providers || []).map(p => NT.el('option', {value: p.id}, p.label)));
     Object.keys(d.cas).forEach(k => $('s_ca').append(NT.el('option', {value: k}, d.cas[k])));
-    d.domains.forEach(p => { NT.profiles[p.domain] = {api: p.api, customer: p.customer, apikey: p.apikey, apipassword: p.apipassword}; });
+    d.domains.forEach(p => { NT.profiles[p.domain] = {provider: p.provider, customer: p.customer || '', apikey: p.apikey || '', apipassword: p.apipassword || ''}; });
     cur = s.domain;
     const p = NT.profiles[cur] || {};
-    $('domain').value = cur; $('api').value = p.api || 'cloud'; $('customer').value = p.customer || '';
+    $('domain').value = cur; $('provider').value = p.provider || 'netcup-cloud'; $('customer').value = p.customer || '';
     $('apikey').value = p.apikey || ''; $('apipassword').value = p.apipassword || '';
     $('timeout').value = s.timeout; $('defttl').value = s.default_ttl;
     $('insecure').checked = s.insecure === '1';
@@ -173,13 +185,13 @@
       $('firstRun').textContent = 'Erster Start: Der Ordner ' + d.dir + ' wurde angelegt. Bitte Zugang und – für Zertifikate – ACME-E-Mail und CA prüfen. Die Einstellungen bleiben für weitere Starts erhalten.';
       if (!s.domain) NT.showTab('settings');
     }
-    applyApi(); renderDomains(); loaded = true;
+    applyProvider(); renderDomains(); loaded = true;
     NT.emit('domain'); NT.emit('settings-loaded');
     loadAcmeInfo();
   }));
   ['timeout', 'defttl', 'insecure', 'customer', 'apikey', 'apipassword', 's_email', 's_ca', 's_dir', 's_keytype', 's_acmettl',
    's_dnscheck', 's_dnswait', 's_dnsint', 'saveKey'].forEach(id => $(id).addEventListener('change', later));
-  $('api').addEventListener('change', () => { applyApi(); remember(); NT.loaded = false; NT.base = []; NT.emit('apichanged'); later(); });
+  $('provider').addEventListener('change', () => { applyProvider(); remember(); NT.loaded = false; NT.base = []; NT.emit('apichanged'); later(); });
   $('s_ca').addEventListener('change', () => $('s_dirBox').classList.toggle('hidden', $('s_ca').value !== 'custom'));
   const domainInput = $('domain'), domainMenu = $('domainMenu'), domainToggle = $('domainToggle'), domainPicker = domainInput.closest('.domain-field');
   domainInput.addEventListener('click', () => { if (!menuOpen) openDomainMenu(true); });

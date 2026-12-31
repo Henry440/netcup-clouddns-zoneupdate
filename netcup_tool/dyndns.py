@@ -128,6 +128,7 @@ def run(task, c):
         if creates:
             results, info = apply_changes(be, creates, deletes)
             errs = [r["message"] for r in results if r and r["status"] == "error"]
+            errs += list(getattr(be, "last_errors", []) or [])
             if errs:
                 return "error", f"Aktualisierung fehlgeschlagen: {errs[0]}", lines
     finally:

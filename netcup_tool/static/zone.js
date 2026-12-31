@@ -15,7 +15,7 @@
       el('td', {style: 'word-break:break-all'}, r.rdata), el('td', {class: r.note ? 'st-err' : ''}, r.note || ''))));
     $('zoneWarn').classList.toggle('hidden', !d.warnings.length);
     $('zoneWarn').textContent = d.warnings.join('\n');
-    $('zoneSkipped').textContent = d.skipped.length ? 'Übersprungen (verwaltet netcup selbst oder nicht unterstützt): ' +
+    $('zoneSkipped').textContent = d.skipped.length ? 'Übersprungen (verwaltet der Anbieter selbst oder nicht unterstützt): ' +
       d.skipped.map(s => `${s.hostname} ${s.type}${s.note ? ' – ' + s.note : ''}`).join('; ') : '';
     NT.toast(`${d.records.length} Einträge gefunden.`, 'ok');
   }));
@@ -23,7 +23,7 @@
   async function merge() {
     if (!imported.length) throw new Error('Bitte zuerst die Zonendatei analysieren.');
     if (mode() !== 'add' && !NT.loaded) {
-      NT.toast('Für „überschreiben“/„komplett neu“ werden zuerst die vorhandenen Einträge von netcup geladen …');
+      NT.toast('Für „überschreiben“/„komplett neu“ werden zuerst die vorhandenen Einträge vom Anbieter geladen …');
       await NT.loadRecords({quiet: true});
     }
     const d = await NT.api('zone_merge', {records: NT.payloadRows(), imported: imported, mode: mode()}, true);
@@ -40,7 +40,7 @@
   $('btnMergeApply').addEventListener('click', NT.guard(async () => { await merge(); await NT.applyChanges(); }));
   document.querySelectorAll('input[name=zmode]').forEach(r => r.addEventListener('change', () => {
     $('zoneModeWarn').textContent = {
-      add: 'Es werden nur Einträge ergänzt, die es noch nicht gibt. Erst im Tab „Records“ per „Übertragen“ wird zu netcup geschrieben.',
+      add: 'Es werden nur Einträge ergänzt, die es noch nicht gibt. Erst im Tab „Records“ per „Übertragen“ wird an den Anbieter geschrieben.',
       replace: 'Vorhandene Einträge mit gleichem Namen + Typ werden ersetzt. Du siehst vor dem Übertragen im Tab „Records“, was gelöscht wird.',
       all: 'ACHTUNG: Alle vorhandenen Einträge außer Systemeinträgen (NS) werden gelöscht und durch die Zonendatei ersetzt – z. B. gehen Einträge verloren, die nicht in der Zonendatei stehen (Mail, Verifizierungen).',
     }[mode()];

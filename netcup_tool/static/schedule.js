@@ -109,7 +109,7 @@
   /* ---------- Anzeige ---------- */
   function renderList() {
     const warn = [];
-    if (!data.key_saved) warn.push('„API-Keys speichern“ ist in den Einstellungen aus – geplante Aufgaben können dann nicht ohne Browser auf netcup zugreifen.');
+    if (!data.key_saved) warn.push('„API-Keys speichern“ ist in den Einstellungen aus – geplante Aufgaben können dann nicht ohne Browser auf den Anbieter zugreifen.');
     data.tasks.filter(t => t.domain && !t.has_key && t.kind !== 'cert_cleanup').forEach(t => warn.push(`Für ${t.domain} ist kein API-Key gespeichert (Aufgabe „${t.name}“ schlägt fehl).`));
     $('scWarn').classList.toggle('hidden', !warn.length); $('scWarn').textContent = warn.join(' ');
     $('scList').replaceChildren(...(data.tasks.length ? data.tasks.map(t => {
