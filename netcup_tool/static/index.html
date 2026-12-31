@@ -353,13 +353,13 @@
     </div>
     <div class="hint small" id="sc_kindHint"></div>
     <h4 style="margin:12px 0 4px">Zeitplan</h4>
-    <div class="row" style="margin-top:0">
-      <select id="sc_mode" style="max-width:200px"><option value="interval">Intervall</option><option value="daily">Täglich</option><option value="weekly">Wöchentlich</option><option value="cron">Cron</option></select>
-      <span id="sc_intBox" class="row" style="margin:0">alle <input id="sc_every" type="number" min="1" value="6" style="width:90px" inputmode="numeric">
-        <select id="sc_unit" style="max-width:130px"><option value="minutes">Minuten</option><option value="hours" selected>Stunden</option><option value="days">Tage</option></select></span>
-      <span id="sc_wdBox" class="hidden"><select id="sc_wday" style="max-width:110px"><option value="0">Montag</option><option value="1">Dienstag</option><option value="2">Mittwoch</option><option value="3">Donnerstag</option><option value="4">Freitag</option><option value="5">Samstag</option><option value="6">Sonntag</option></select></span>
-      <span id="sc_tBox" class="hidden">um <input id="sc_time" type="time" value="03:00" style="width:120px"></span>
-      <span id="sc_cronBox" class="hidden" style="flex:1;min-width:220px"><input id="sc_cron" value="0 3 * * *" spellcheck="false" autocomplete="off" inputmode="latin" style="font-family:monospace" aria-label="Cron-Ausdruck"></span>
+    <div class="row sched-row" style="margin-top:0">
+      <select id="sc_mode"><option value="interval">Intervall</option><option value="daily">Täglich</option><option value="weekly">Wöchentlich</option><option value="cron">Cron</option></select>
+      <span id="sc_intBox" class="sched-part">alle <input id="sc_every" type="number" min="1" value="6" inputmode="numeric">
+        <select id="sc_unit"><option value="minutes">Minuten</option><option value="hours" selected>Stunden</option><option value="days">Tage</option></select></span>
+      <span id="sc_wdBox" class="sched-part hidden"><select id="sc_wday"><option value="0">Montag</option><option value="1">Dienstag</option><option value="2">Mittwoch</option><option value="3">Donnerstag</option><option value="4">Freitag</option><option value="5">Samstag</option><option value="6">Sonntag</option></select></span>
+      <span id="sc_tBox" class="sched-part hidden">um <input id="sc_time" type="time" value="03:00"></span>
+      <span id="sc_cronBox" class="sched-part hidden"><input id="sc_cron" value="0 3 * * *" spellcheck="false" autocomplete="off" inputmode="latin" style="font-family:monospace" aria-label="Cron-Ausdruck"></span>
     </div>
     <div id="sc_cronHelp" class="hidden">
       <div class="small">Cron: <code>Minute Stunde Tag Monat Wochentag</code> <span data-wiki="cron"></span> · Vorlagen:</div>

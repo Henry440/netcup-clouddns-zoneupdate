@@ -263,6 +263,23 @@ input[type=file] { padding:7px 9px; }
 .tchip:hover { background:var(--surface-2); border-color:var(--accent); }
 .tchip.on, .tchip.on:hover { background:var(--accent-deep); color:var(--surface); border-color:var(--accent-deep); }
 
+/* ---- Aufgaben: Zeitplan in einer Zeile ---- */
+.sched-row { flex-wrap:nowrap; align-items:center; gap:8px; }
+.sched-row > * { flex:0 0 auto; }
+#sc_mode { width:auto; min-width:150px; max-width:200px; flex:0 1 200px; }
+.sched-part { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; min-width:0; }
+#sc_every { width:84px; flex:0 0 84px; }
+#sc_unit, #sc_wday { width:auto; min-width:105px; max-width:130px; }
+#sc_time { width:120px; flex:0 0 120px; }
+#sc_cronBox { flex:1 1 240px; min-width:200px; display:flex; }
+#sc_cronBox input { width:100%; min-width:0; }
+@container (max-width:640px) {
+  .sched-row { flex-wrap:wrap; }
+  .sched-row > * { max-width:100%; }
+  #sc_mode { flex:1 1 160px; }
+  #sc_cronBox { flex:1 1 100%; }
+}
+
 /* ---- Tabellen, Aufgaben und Logs ---- */
 .tw { max-width:100%; overflow-x:auto; border:1px solid var(--line); border-radius:8px; background:var(--input); }
 table { width:100%; min-width:540px; border-collapse:collapse; font-size:.84rem; }
