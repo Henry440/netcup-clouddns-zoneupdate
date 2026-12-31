@@ -29,7 +29,7 @@
       <div id="domainMenu" class="domain-menu hidden" role="listbox" aria-label="Gespeicherte Domains"></div>
     </div>
     <div class="domain-meta">
-      <span id="apiBadge" class="chip" title="API dieser Domain"></span>
+      <span id="apiBadge" class="chip" title="DNS-Anbieter dieser Domain"></span>
       <span id="dirty"></span>
     </div>
     <div class="domain-actions">
@@ -75,27 +75,27 @@
   </div>
   <div class="panel">
     <h3 style="margin-top:0">Domains <span data-wiki="multidomain"></span></h3>
-    <p class="small">Jede Domain hat ihren eigenen Zugang (API-Art, Kundennummer, Key). Die aktive Domain wählst du in der Seitenleiste oder hier. Beim Wechsel wird das Record-Set geleert.</p>
+    <p class="small">Jede Domain hat ihren eigenen Zugang (DNS-Anbieter und Zugangsdaten). Die aktive Domain wählst du in der Seitenleiste oder hier. Beim Wechsel wird das Record-Set geleert.</p>
     <div id="domTable"></div>
     <div class="row"><input id="domAdd" placeholder="Neue Domain, z. B. zweite-domain.de" style="max-width:320px" autocomplete="off" spellcheck="false">
       <button id="domAddBtn" class="sec">＋ Domain hinzufügen</button></div>
   </div>
   <div class="panel">
-    <h3 style="margin-top:0">netcup-Zugang für <span id="accDomain">–</span></h3>
+    <h3 style="margin-top:0">DNS-Zugang für <span id="accDomain">–</span></h3>
     <div class="grid two">
-      <div><label for="api">API</label>
-        <select id="api"><option value="cloud">CloudDNS REST-API (neu, empfohlen)</option><option value="legacy">Legacy-API (CCP, alt)</option></select></div>
-      <div><label for="apikey">API-Key</label><input id="apikey" type="password" autocomplete="off" spellcheck="false"></div>
-      <div class="legacy hidden"><label for="customer">Kundennummer (Legacy)</label><input id="customer" inputmode="numeric" autocomplete="off"></div>
-      <div class="legacy hidden"><label for="apipassword">API-Passwort (Legacy)</label><input id="apipassword" type="password" autocomplete="off"></div>
+      <div><label for="provider">DNS-Anbieter</label>
+        <select id="provider"><option value="netcup-cloud">netcup CloudDNS</option><option value="netcup-legacy">netcup Legacy</option></select></div>
+      <div data-cred="apikey"><label for="apikey" data-label="apikey">API-Key</label><input id="apikey" type="password" autocomplete="off" spellcheck="false"></div>
+      <div data-cred="customer" class="hidden"><label for="customer" data-label="customer">Kundennummer (Legacy)</label><input id="customer" inputmode="numeric" autocomplete="off"></div>
+      <div data-cred="apipassword" class="hidden"><label for="apipassword" data-label="apipassword">API-Passwort (Legacy)</label><input id="apipassword" type="password" autocomplete="off"></div>
       <div><label for="timeout">API-Timeout (Sekunden)</label><input id="timeout" type="number" min="5" max="600" value="120" inputmode="numeric"></div>
       <div><label for="defttl">Standard-TTL (Sekunden, wenn nichts angegeben)</label><input id="defttl" type="number" min="1" value="86400" inputmode="numeric"></div>
     </div>
     <label class="chk"><input type="checkbox" id="insecure"><span>TLS-Zertifikatsfehler ignorieren <span class="small">(unsicher – nur bei TLS-Inspektion durch Firewall/Proxy; gilt auch für ACME)</span></span></label>
-    <label class="chk"><input type="checkbox" id="saveKey"><span>API-Keys (und Legacy-Passwörter) speichern
+    <label class="chk"><input type="checkbox" id="saveKey"><span>Zugangsdaten (API-Keys/Passwörter) speichern
       <span class="small">(Klartext in <code>.netcuptool/domains.json</code>, Dateirechte nur für den Benutzer – nur auf vertrauenswürdigen Rechnern; sonst gelten Keys nur bis zum Beenden des Tools)</span></span></label>
     <div class="hint small" id="apiHint"></div>
-    <div class="row"><button class="sec small" id="apiTlsRun">TLS-Zertifikat der API prüfen <span data-wiki="apitls"></span></button></div>
+    <div class="row"><button class="sec small" id="apiTlsRun">TLS-Zertifikat der netcup-API prüfen <span data-wiki="apitls"></span></button></div>
     <div id="apiTlsOut"></div>
   </div>
   <div class="panel">
@@ -138,7 +138,7 @@
       <label class="chk"><input type="radio" name="zmode" value="add" checked><span><b>Nur neue anlegen</b> – vorhandene Einträge bleiben unverändert.</span></label>
       <label class="chk"><input type="radio" name="zmode" value="replace"><span><b>Vorhandene überschreiben</b> – für jede Kombination aus Name + Typ der Zonendatei werden vorhandene Einträge ersetzt (z. B. alle A-Records von „www“).</span></label>
       <label class="chk"><input type="radio" name="zmode" value="all"><span><b>Zone komplett neu anlegen</b> – alle vorhandenen Einträge außer Systemeinträgen (NS) werden durch die Zonendatei ersetzt.</span></label>
-      <div class="hint warn" id="zoneModeWarn">Die Änderungen werden erst im Tab „Records“ per „Übertragen“ zu netcup geschrieben – dort siehst du vorher genau, was neu angelegt und gelöscht wird.</div>
+      <div class="hint warn" id="zoneModeWarn">Die Änderungen werden erst im Tab „Records“ per „Übertragen“ an den Anbieter geschrieben – dort siehst du vorher genau, was neu angelegt und gelöscht wird.</div>
       <div class="row"><button id="btnMerge">In Records übernehmen</button><button id="btnMergeApply" class="sec">Übernehmen und sofort übertragen</button></div>
     </div>
   </div>
@@ -148,7 +148,7 @@
 <section class="tab" id="tab-mail">
   <h2>E-Mail-Authentifizierung: SPF · DKIM · DMARC · BIMI</h2>
   <div class="hint" id="mailNeed">Es wird mit dem aktuellen Record-Set gearbeitet (Tab „Records“). Bitte in der Seitenleiste „Records laden“ oder eine Zonendatei übernehmen.</div>
-  <p class="small">„Übernehmen“ ändert nur das Record-Set – mit „Übertragen“ (Seitenleiste) wird es zu netcup geschrieben.</p>
+  <p class="small">„Übernehmen“ ändert nur das Record-Set – mit „Übertragen“ (Seitenleiste) wird es an den Anbieter geschrieben.</p>
   <div class="cards" id="mailCards">
     <div class="card"><h3>SPF <span data-wiki="spf"></span> <span id="spfChip" class="chip"></span></h3><div id="spfIssues"></div>
       <label for="spf_mech">Mechanismen (ohne „all“, durch Leerzeichen getrennt)</label>
@@ -229,12 +229,12 @@
 <section class="tab" id="tab-certs">
   <h2>Zertifikate (ACME DNS-01) <span data-wiki="dns01"></span></h2>
   <div class="panel">
-    <p class="small">Das Tool legt <code>_acme-challenge</code>-TXT-Einträge über die netcup-API an, wartet auf die Nameserver, lässt validieren und entfernt sie wieder.
+    <p class="small">Das Tool legt <code>_acme-challenge</code>-TXT-Einträge über die API des Anbieters an, wartet auf die Nameserver, lässt validieren und entfernt sie wieder.
       CA und Konto stellst du in „Einstellungen“ ein. <span id="certCa"></span></p>
     <label class="chk"><input type="checkbox" id="cert_apex" checked><span>Domain <b id="nmApex">beispiel.de</b></span></label>
     <label class="chk"><input type="checkbox" id="cert_wc" checked><span>Wildcard <b id="nmWild">*.beispiel.de</b> <span data-wiki="wildcard"></span></span></label>
     <div class="hint small hidden" id="certNoRec">Für die Auswahl einzelner Hosts erst die Records laden. <button class="sec small" id="certLoadRec">Records laden</button></div>
-    <div id="certHostBox" class="hidden"><label>Hosts aus deinen Records (A, AAAA, CNAME – so wie bei netcup gesetzt) <span data-wiki="san"></span></label>
+    <div id="certHostBox" class="hidden"><label>Hosts aus deinen Records (A, AAAA, CNAME – so wie beim Anbieter gesetzt) <span data-wiki="san"></span></label>
       <div id="certHosts" class="row" style="margin-top:4px"></div></div>
     <label for="cert_extra">Weitere Namen (optional, Komma-getrennt: www.beispiel.de, *.sub.beispiel.de)</label><input id="cert_extra" spellcheck="false">
     <div class="row"><button id="btnCert">Zertifikat anfordern</button></div>
@@ -250,7 +250,7 @@
 <section class="tab" id="tab-records">
   <h2>Records laden und bearbeiten</h2>
   <div class="panel">
-    <div class="row" style="margin-top:0"><button id="rLoad" class="blue">Records von netcup laden</button>
+    <div class="row" style="margin-top:0"><button id="rLoad" class="blue">Records vom Anbieter laden</button>
       <button id="rAdd" class="sec">＋ Eintrag</button><button id="rVerify" class="sec">Prüfen</button>
       <button id="rApply">Übertragen</button><span class="small" id="rInfo"></span></div>
     <div class="row"><input id="rFilter" placeholder="Suche: mail  ·  mail*  ·  *.beispiel.de  ·  192.0.2.*" style="max-width:380px" autocomplete="off" spellcheck="false">
@@ -262,11 +262,11 @@
       <select id="rSortSel" style="max-width:200px"><option value="">Reihenfolge wie geladen</option><option value="hostname">Host</option><option value="type">Typ</option>
         <option value="ttl">TTL</option><option value="rdata">Wert</option><option value="state">Status</option></select>
       <button id="rSortDir" class="sec small" title="Richtung umschalten">A → Z</button></div>
-    <div class="hint small">Alle Änderungen (hier, aus der Zonendatei, Mail-Auth, CAA) landen in diesem Record-Set. Erst „Übertragen“ schreibt zu netcup – nur die Unterschiede zum geladenen Stand, atomar.</div>
+    <div class="hint small">Alle Änderungen (hier, aus der Zonendatei, Mail-Auth, CAA) landen in diesem Record-Set. Erst „Übertragen“ schreibt die Unterschiede zum geladenen Stand an den Anbieter.</div>
   </div>
   <div class="rhead"><div class="sortable" data-sort="hostname">Host</div><div class="sortable" data-sort="type">Typ <span data-wiki="rtypes"></span></div><div class="sortable" data-sort="ttl">TTL <span data-wiki="ttl"></span></div><div class="sortable" data-sort="rdata">Wert</div><div class="sortable" data-sort="state">Status</div><div></div></div>
   <div id="rRows"></div>
-  <p class="small" id="rEmpty">Noch keine Einträge – „Records von netcup laden“ oder im Tab „Zonendatei“ importieren.</p>
+  <p class="small" id="rEmpty">Noch keine Einträge – „Records vom Anbieter laden“ oder im Tab „Zonendatei“ importieren.</p>
   <div id="rDeleted" class="hidden"><h3>Werden gelöscht bzw. ersetzt</h3><div id="rDelRows"></div></div>
 </section>
 
@@ -274,9 +274,9 @@
 <section class="tab" id="tab-export">
   <h2>Zonendatei erzeugen</h2>
   <div class="panel">
-    <p class="small">Erzeugt aus dem aktuellen Record-Set (nach „Records laden“ der Stand bei netcup) eine BIND-Zonendatei – z. B. als Backup oder zum Umzug.</p>
+    <p class="small">Erzeugt aus dem aktuellen Record-Set (nach „Records laden“ der Stand beim Anbieter) eine BIND-Zonendatei – z. B. als Backup oder zum Umzug.</p>
     <label class="chk"><input type="checkbox" id="x_soa" checked><span>SOA-Platzhalter mit ausgeben</span></label>
-    <div class="row"><button id="x_gen">Zonendatei erzeugen</button><button id="x_load" class="sec">Erst frisch von netcup laden</button>
+    <div class="row"><button id="x_gen">Zonendatei erzeugen</button><button id="x_load" class="sec">Erst frisch vom Anbieter laden</button>
       <button id="x_copy" class="sec hidden">Kopieren</button><button id="x_dl" class="sec hidden">Herunterladen</button></div>
     <textarea id="x_text" readonly spellcheck="false" style="min-height:300px;margin-top:10px"></textarea>
   </div>
@@ -301,7 +301,7 @@
   <div class="panel">
     <p class="small">Prüft die Records der Domain auf typische Fehlkonfigurationen (SPF, DKIM, DMARC, MX, CAA, CNAMEs, Hygiene) und stuft Befunde in <b>schwerwiegend</b>, <b>mittel</b> und <b>leicht</b> ein. Alles wird lokal ausgewertet; nur die optionale Live-Prüfung fragt öffentliche DNS-Resolver (DNS-over-HTTPS).</p>
     <label class="chk"><input type="radio" name="sec_src" value="table" checked><span>Aktuelle Tabelle aus Tab 6 „Records“ (inkl. noch nicht übertragener Änderungen)</span></label>
-    <label class="chk"><input type="radio" name="sec_src" value="api"><span>Frisch von netcup laden</span></label>
+    <label class="chk"><input type="radio" name="sec_src" value="api"><span>Frisch vom Anbieter laden</span></label>
     <label class="chk"><input type="checkbox" id="sec_live"><span>Live-Prüfung (DNSSEC, hängende CNAME-Ziele) <span class="small">– braucht Internet/DoH</span></span></label>
     <div class="row"><button id="sec_run">Sicherheit prüfen</button></div>
   </div>
@@ -398,7 +398,7 @@
       <div class="small">Prüft regelmäßig, ob die API-Hosts ein gültiges, vertrauenswürdiges Zertifikat mit passendem Namen ausliefern. Sobald es wieder gültig ist (oder wieder kaputt geht), gibt es ein Ereignis – dann kann „TLS-Zertifikatsfehler ignorieren“ ausgeschaltet werden. Braucht keine Domain und keinen API-Key.</div></div>
 
     <div class="kp hidden" data-kinds="record_lifetime"><h4 style="margin:12px 0 4px">Regeln <span data-wiki="lifetime"></span></h4>
-      <div class="small">Das Alter zählt ab dem Zeitpunkt, an dem das Tool den Record zum ersten Mal gesehen hat (netcup speichert kein Erstellungsdatum). Die erste passende Regel gilt. NS-/Systemeinträge werden nie angefasst.</div>
+      <div class="small">Das Alter zählt ab dem Zeitpunkt, an dem das Tool den Record zum ersten Mal gesehen hat (der Anbieter speichert kein Erstellungsdatum). Die erste passende Regel gilt. NS-/Systemeinträge werden nie angefasst.</div>
       <div id="sc_rules"></div>
       <div class="row"><button class="sec small" id="sc_ruleAdd">＋ Regel</button><button class="sec small" id="sc_ruleAcme">＋ Vorlage: _acme-challenge-TXT nach 1 Tag löschen</button>
         <button class="sec small" id="sc_preview">Vorschau (Zone laden, nichts ändern)</button></div>

@@ -4,7 +4,8 @@ const $ = id => document.getElementById(id);
 
 const NT = {
   rows: [],          // Soll-Zustand (bearbeitbar)
-  base: [],          // beim Laden gesicherter Ist-Zustand von netcup
+  base: [],          // beim Laden gesicherter Ist-Zustand des Anbieters
+  providers: {},     // Anbieter-Metadaten aus den Einstellungen
   loaded: false, deletes: [], counts: null, working: false,
   listeners: {}, seq: 0, uid: 1, timer: null,
 
@@ -24,9 +25,11 @@ const NT = {
   },
 
   conn() {
-    return {api: $('api').value, domain: $('domain').value.trim(), apikey: $('apikey').value, customer: $('customer').value,
+    return {provider: $('provider').value, domain: $('domain').value.trim(), apikey: $('apikey').value, customer: $('customer').value,
             apipassword: $('apipassword').value, insecure: $('insecure').checked, timeout: $('timeout').value};
   },
+  providerInfo() { return (NT.providers || {})[($('provider') || {}).value] || null; },
+  providerLabel() { const i = NT.providerInfo(); return i ? i.label : 'Anbieter'; },
   async api(path, extra, withConn = true) {
     let res;
     try {
@@ -169,21 +172,29 @@ const NT = {
     await NT.refresh();
     if (NT.rows.some(r => r.error)) { NT.toast('Es gibt ungültige Einträge – bitte zuerst im Tab „Records“ korrigieren.', 'err'); NT.showTab('records'); return; }
     const c = NT.counts;
-    if (!c || (!c.new && !c.delete)) { NT.toast('Keine Änderungen – das Record-Set entspricht dem Stand bei netcup.'); return; }
+    const label = NT.providerLabel();
+    if (!c || (!c.new && !c.delete)) { NT.toast(`Keine Änderungen – das Record-Set entspricht dem Stand bei ${label}.`); return; }
     const dom = $('domain').value.trim();
-    if (!confirm(`Zu netcup übertragen (${dom})?\n\n${c.new} Eintrag/Einträge anlegen\n${c.delete} Eintrag/Einträge löschen bzw. ersetzen\n(Details im Tab „Records“)`)) return;
+    if (!confirm(`Zu ${label} übertragen (${dom})?\n\n${c.new} Eintrag/Einträge anlegen\n${c.delete} Eintrag/Einträge löschen bzw. ersetzen\n(Details im Tab „Records“)`)) return;
     if (c.delete >= Math.max(5, c.base / 2) &&
         prompt(`Achtung: ${c.delete} von ${c.base} vorhandenen Einträgen werden gelöscht.\nZur Bestätigung LÖSCHEN eingeben:`) !== 'LÖSCHEN') return;
     NT.setWorking(true);
     try {
       const d = await NT.api('records_apply', {records: NT.payloadRows(), base: NT.base});
       const errs = d.results.map((r, i) => [r, i]).filter(([r]) => r.status === 'error');
-      await NT.loadRecords({keepDesired: errs.length > 0, quiet: true});
+      const extra = d.errors || [];
+      const failed = errs.length + extra.length;
+      await NT.loadRecords({keepDesired: failed > 0, quiet: true});
       errs.forEach(([r, i]) => { if (NT.rows[i]) NT.rows[i].message = '✗ ' + r.message; });
       NT.emit('refreshed');
-      if (errs.length) NT.toast(`${errs.length} Eintrag/Einträge fehlgeschlagen:\n` + errs.map(([r, i]) => `• ${NT.rows[i] ? NT.rows[i].hostname + ' ' + NT.rows[i].type : ''}: ${r.message}`).join('\n'), 'err');
-      else NT.toast(d.info + ' Mit „Prüfen“ (Tab Records) kannst du das Ergebnis kontrollieren.', 'ok');
-    } catch (e) { NT.toast(e.message, 'err'); }
+      if (failed) {
+        const lines = errs.map(([r, i]) => `• ${NT.rows[i] ? NT.rows[i].hostname + ' ' + NT.rows[i].type : ''}: ${r.message}`).concat(extra.map(x => '• ' + x));
+        NT.toast(`${failed} Problem(e) beim Übertragen:\n` + lines.join('\n'), 'err');
+      } else NT.toast(d.info + ' Mit „Prüfen“ (Tab Records) kannst du das Ergebnis kontrollieren.', 'ok');
+    } catch (e) {
+      NT.toast(e.message, 'err');
+      try { await NT.loadRecords({keepDesired: true, quiet: true}); } catch (_) { /* Anzeige bleibt unverändert */ }
+    }
     finally { NT.setWorking(false); }
   },
 

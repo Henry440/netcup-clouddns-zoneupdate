@@ -38,6 +38,7 @@ def legacy_call(action, param):
 
 
 class LegacyBackend:
+    atomic = True
     """Alte CCP-API: Kundennummer + API-Key + API-Passwort, Session, keine TTL pro Eintrag."""
     ttl_matters = False
 

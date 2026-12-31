@@ -129,6 +129,7 @@ def fetch_existing(key, did):
 
 
 class CloudBackend:
+    atomic = True
     ttl_matters = True
 
     def __init__(self, payload):

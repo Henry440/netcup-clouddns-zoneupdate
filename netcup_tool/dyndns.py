@@ -107,6 +107,7 @@ def run(task, c):
     if p["mode"] == "on_change" and not p.get("verify") and last.get("hosts") == key() and last.get("ips") == want:
         return "ok", f"IP unverändert ({', '.join(want.values())}) – keine API-Anfrage nötig.", []
     be = opened(c)
+    final_records = None
     try:
         recs, _ = be.load()
         tm = be.ttl_matters
@@ -127,16 +128,23 @@ def run(task, c):
                 lines.append(f"{h} {typ}: {same[0]['rdata'] if same else '(neu)'} → {ip}")
         if creates:
             results, info = apply_changes(be, creates, deletes)
+            final_records = getattr(be, "last_loaded", None)
             errs = [r["message"] for r in results if r and r["status"] == "error"]
+            errs += list(getattr(be, "last_errors", []) or [])
             if errs:
+                if final_records is not None:   # finalen Ist-Stand auch bei offenen Differenzen merken
+                    state.observe(domain, final_records, tm)
                 return "error", f"Aktualisierung fehlgeschlagen: {errs[0]}", lines
     finally:
         be.close()
     _save(domain, {"last": {"hosts": key(), "ips": want}})
     if not creates:
         return "ok", f"Records stimmen bereits mit der IP überein ({', '.join(want.values())}).", lines
-    gone = {id(e) for e in deletes}
-    now_set = [e for e in recs if id(e) not in gone] + [{"name": n["hostname"], "type": n["type"], "rdata": n["rdata"], "ttl": n["ttl"]} for n in creates]
+    if final_records is not None:
+        now_set = final_records
+    else:
+        gone = {id(e) for e in deletes}
+        now_set = [e for e in recs if id(e) not in gone] + [{"name": n["hostname"], "type": n["type"], "rdata": n["rdata"], "ttl": n["ttl"]} for n in creates]
     state.observe(domain, now_set, tm)     # eigene Änderung nicht als „fremde Änderung“ melden
     msg = "DynDNS aktualisiert: " + ", ".join(f"{n['hostname']} {n['type']}→{n['rdata']}" for n in creates)
     state.add_event(domain, "info", "dyndns", msg, lines)

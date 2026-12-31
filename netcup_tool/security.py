@@ -335,12 +335,13 @@ def api_security_check(payload):
             recs.append({"name": n["hostname"], "type": n["type"], "rdata": n["rdata"], "ttl": n["ttl"]})
         src = "aktuelle Tabelle"
     else:
+        from .providers import normalize_provider, provider_label
         be = opened(payload)
         try:
             existing, _ = be.load()
         finally:
             be.close()
-        recs, src = existing, "von netcup geladen"
+        recs, src = existing, f"von {provider_label(normalize_provider(payload.get('provider'), payload.get('api')))} geladen"
     if not recs:
         raise UserError("Keine Einträge vorhanden, die geprüft werden könnten.")
     res = run(domain, recs, bool(payload.get("live")))

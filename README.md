@@ -4,10 +4,17 @@ Start: `python start.py [port]` (Standard 8080) – öffnet http://127.0.0.1:808
 Dauerbetrieb für geplante Aufgaben ohne Browser: `python start.py 8080 --no-browser`
 Nur Python-Standardbibliothek; für Zertifikate/DKIM wird `openssl` benötigt.
 
-Daten in `.netcuptool/`: `.env` (Einstellungen), `domains.json` (Domains, API-Art; Keys nur mit Haken „Keys speichern“),
+Daten in `.netcuptool/`: `.env` (Einstellungen), `domains.json` (Domains, DNS-Anbieter und Zugangsdaten; Geheimnisse nur mit Haken „Keys speichern“),
 `certs/`, `acme/`, `dkim/`, `backups/<domain>/` (Zonen-Backups), `instance-backups/` (verschlüsselte automatische Instanz-Backups), `import-backups/` (automatische Sicherungskopie vor einem Import), `tasks.json` (Aufgaben), `state/` (Schnappschüsse, Ereignisse, Läufe).
 
 Tabs: Settings · Zonendatei · DKIM/SPF/BIMI · CAA · Zertifikate · Records · Zonendatei-Export · Mailserver · Sicherheit · Aufgaben · Logs · Wiki · Backup
+
+DNS-Anbieter (pro Domain wählbar):
+- **netcup CloudDNS** (atomare Changesets, TTL pro Eintrag)
+- **netcup Legacy** (CCP-API; TTL gilt nur für die Zone)
+- **IPv64.net** (API v2 mit API-Key; TTL fest 60 s; Record-Typen A, AAAA, CNAME, MX, TXT, NS, SRV, TLSA, CAA; NS/SOA bleiben schreibgeschützt; Änderungen werden einzeln übertragen, danach automatisch mit der Zone abgeglichen und offene Differenzen einmal nachgezogen)
+
+Bestehende `domains.json`-Profile mit `api: cloud|legacy` werden beim Laden automatisch auf das neue Provider-Schema abgebildet.
 
 Neu:
 - **Instanz-Backup** (Tab 13 „Backup“ sowie Aufgaben „Instanz-Backup erstellen“ und „Alte Instanz-Backups löschen“): verschlüsselter Export/Import der kompletten Instanz als `.nctbackup` (AES-256 + HMAC, PBKDF2) inklusive `.env`, `domains.json`, ACME-Konten, Zertifikaten, privaten Schlüsseln und Notizen; Import ersetzt die Instanz und legt vorher automatisch eine unverschlüsselte Sicherungskopie in `import-backups/` an. Automatische Backups landen in `instance-backups/` und können per Aufgabe nach Anzahl und/oder Alter bereinigt werden (das neueste bleibt erhalten).

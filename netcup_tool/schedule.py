@@ -16,6 +16,7 @@ from .common import clean_domain
 from .config import DATA_DIR, DOMAIN_RE, KEY_TYPES, acme_settings, read_domains, read_env, write_private
 from .crypto import have_openssl
 from .errors import NetcupError, UserError
+from .providers import ALL_FIELDS, normalize_provider, provider_label, secret_fields
 from .records import normalize_record
 from .tasks import LOG, TASKS
 from .transport import STATE
@@ -230,14 +231,18 @@ def conn(domain):
     prof = read_domains().get(domain)
     if not prof:
         raise UserError(f"{domain} ist nicht in der Domainliste.")
-    if not prof.get("apikey"):
-        raise UserError(f"Für {domain} ist kein API-Key gespeichert – in den Einstellungen „Keys speichern“ aktivieren und den Key eintragen, "
-                        "damit geplante Aufgaben ohne Browser laufen können.")
+    provider = normalize_provider(prof.get("provider"), prof.get("api"))
+    missing = [k for k in secret_fields(provider) if not prof.get(k)]
+    if missing:
+        raise UserError(f"Für {domain} sind keine vollständigen Zugangsdaten gespeichert – in den Einstellungen „Keys speichern“ aktivieren "
+                        "und die Zugangsdaten eintragen, damit geplante Aufgaben ohne Browser laufen können.")
     env = read_env()
-    for k in ("apikey", "apipassword"):
+    for k in ALL_FIELDS:
         LOG.register_secret(prof.get(k))
-    return {"api": prof.get("api", "cloud"), "domain": domain, "apikey": prof.get("apikey", ""), "customer": prof.get("customer", ""),
-            "apipassword": prof.get("apipassword", ""), "insecure": env["insecure"] == "1", "timeout": env["timeout"]}
+    out = {"provider": provider, "domain": domain, "insecure": env["insecure"] == "1", "timeout": env["timeout"]}
+    for k in ALL_FIELDS:
+        out[k] = prof.get(k, "")
+    return out
 
 
 def set_transport():
@@ -498,6 +503,7 @@ def run_record_lifetime(task, force_dry=False):
     domain, p = task["domain"], task["params"]
     c = conn(domain)
     be = opened(c)
+    final_records = None
     try:
         recs, _ = be.load()
         tm = be.ttl_matters
@@ -520,7 +526,7 @@ def run_record_lifetime(task, force_dry=False):
             state.add_event(domain, "warn", "lifetime_dry", msg, lines[:40])
             return "warn", msg, lines
         if any(r["action"] == "ttl" for _, r, _ in acts) and not tm:
-            return "error", "Die Legacy-API kennt keine TTL pro Eintrag – Regel „TTL setzen“ ist dort nicht möglich.", lines
+            return "error", f"{provider_label(c.get('provider'))} kennt keine TTL pro Eintrag – Regel „TTL setzen“ ist dort nicht möglich.", lines
         deletes, creates = [], []
         for e, rule, _ in acts:
             deletes.append(e)
@@ -530,13 +536,20 @@ def run_record_lifetime(task, force_dry=False):
                 n = normalize_record(n, domain)
                 creates.append(n)
         results, info = apply_changes(be, creates, deletes)
+        final_records = getattr(be, "last_loaded", None)
         errs = [r["message"] for r in results if r and r["status"] == "error"]
+        errs += list(getattr(be, "last_errors", []) or [])
         if errs:
+            if final_records is not None:   # finalen Ist-Stand auch bei offenen Differenzen merken
+                state.observe(domain, final_records, tm)
             return "error", f"Ändern fehlgeschlagen: {errs[0]}", lines
     finally:
         be.close()
-    gone = {id(e) for e in deletes}
-    now_set = [e for e in recs if id(e) not in gone] + [{"name": n["hostname"], "type": n["type"], "rdata": n["rdata"], "ttl": n["ttl"]} for n in creates]
+    if final_records is not None:
+        now_set = final_records
+    else:
+        gone = {id(e) for e in deletes}
+        now_set = [e for e in recs if id(e) not in gone] + [{"name": n["hostname"], "type": n["type"], "rdata": n["rdata"], "ttl": n["ttl"]} for n in creates]
     state.observe(domain, now_set, tm)
     msg = f"{len(deletes)} Record(s) gemäß Lebensdauer-Regeln bearbeitet ({info})"
     state.add_event(domain, "warn", "lifetime", msg, lines[:40])
@@ -638,10 +651,13 @@ def view():
         if t.get("kind") == "instance_backup":
             params.pop("password", None)
             params["password_saved"] = bool(((t.get("params") or {}).get("password")))
+        dp = prof.get(t["domain"], {})
+        has_key = bool(dp) and all(bool(dp.get(k)) for k in secret_fields(normalize_provider(dp.get("provider"), dp.get("api"))))
         tasks.append({**t, "params": params, "kind_label": KINDS[t["kind"]], "when": describe_schedule(t["schedule"]),
-                      "running": t["id"] in RUNNING, "has_key": bool(prof.get(t["domain"], {}).get("apikey"))})
+                      "running": t["id"] in RUNNING, "has_key": has_key})
     return {"tasks": tasks, "kinds": KINDS, "events": state.read_events(40), "now": time.time(), "runs": read_runs(15),
-            "domains": [{"domain": d, "has_key": bool(p.get("apikey")), "api": p.get("api", "cloud")} for d, p in sorted(prof.items())],
+            "domains": [{"domain": d, "has_key": all(bool(p.get(k)) for k in secret_fields(normalize_provider(p.get("provider"), p.get("api")))),
+                         "provider": normalize_provider(p.get("provider"), p.get("api"))} for d, p in sorted(prof.items())],
             "key_saved": read_env()["save_key"] == "1"}
 
 

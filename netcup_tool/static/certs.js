@@ -83,7 +83,7 @@
       if (d.state === 'error') { NT.toast(d.error || 'Zertifikatsanforderung fehlgeschlagen.', 'err'); return; }
     }
   }
-  /* ---- Namen aus den geladenen Records (Stand bei netcup) ---- */
+  /* ---- Namen aus den geladenen Records (Stand beim Anbieter) ---- */
   const picked = new Set();
   const certHosts = () => {
     const dom = $('domain').value.trim().toLowerCase(), seen = new Map();

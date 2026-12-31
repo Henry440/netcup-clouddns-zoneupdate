@@ -54,13 +54,14 @@ def normalize_record(r, domain=""):
     return {"hostname": host, "type": rtype, "ttl": ttl, "rdata": rd}
 
 
-def check_record(n):
+def check_record(n, supported=None):
     """Gibt eine Fehlermeldung zurück oder '' wenn der (normalisierte) Eintrag gültig ist."""
+    allowed = SUPPORTED if supported is None else set(supported)
     h, t, rd = n["hostname"], n["type"], n["rdata"]
     if h != "@" and not HOST_RE.match(h):
         return f"Ungültiger Hostname '{h}' (nur relativ zur Zone, ohne Domain; erlaubt: a-z 0-9 _ - . und * am Anfang)"
-    if t not in SUPPORTED:
-        return f"Typ '{t}' wird nicht unterstützt"
+    if t not in allowed:
+        return f"Typ '{t}' wird von diesem Anbieter nicht unterstützt"
     if n["ttl"] is None or not (1 <= n["ttl"] <= 2147483647):
         return "TTL muss eine ganze Zahl von mindestens 1 Sekunde sein"
     if not rd:
@@ -123,7 +124,7 @@ def rec_key(name, rtype, rdata):
 
 
 def variants(r):
-    """Alternative rdata-Schreibweisen, falls netcup die erste ablehnt."""
+    """Alternative rdata-Schreibweisen, falls der Anbieter die erste ablehnt."""
     out = [r["rdata"]]
     if r["type"] == "TXT":
         out.append(norm_txt(r["rdata"]))
@@ -142,7 +143,7 @@ def mk(r, n=0):
 # Soll/Ist-Vergleich
 # --------------------------------------------------------------------------
 
-SYSTEM_TYPES = ("SOA", "NS")   # verwaltet netcup selbst: nie bearbeiten, nie übertragen, nie löschen
+SYSTEM_TYPES = ("SOA", "NS")   # vom Anbieter verwaltet: nie bearbeiten, nie übertragen, nie löschen
 
 
 def is_system(r):

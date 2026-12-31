@@ -2,6 +2,7 @@
 /* Tab 6: Records laden, bearbeiten, übertragen, prüfen – unabhängig von einer Zonendatei */
 (function () {
   const TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'TLSA', 'DS', 'SSHFP', 'OPENPGPKEY', 'SMIMEA'];
+  const typesFor = () => { const i = NT.providerInfo(); const t = i && i.supported && i.supported.length ? i.supported : TYPES; return t.filter(x => x !== 'NS' && x !== 'SOA'); };
   const views = new WeakMap();
   const el = NT.el;
   NT.fqdn = host => {
@@ -27,7 +28,8 @@
       root.append(field('f-host ro', r.hostname), field('ro', r.type), field('ro', String(r.ttl)), field('f-rdata ro', r.rdata));
     } else {
       v.inputs.hostname = input(r, 'hostname');
-      const sel = el('select', {'data-row': r.id, 'aria-label': 'Typ'}, (TYPES.includes(r.type) ? TYPES : TYPES.concat([r.type])).map(t => el('option', {value: t}, t)));
+      const types = typesFor();
+      const sel = el('select', {'data-row': r.id, 'aria-label': 'Typ'}, (types.includes(r.type) ? types : types.concat([r.type])).map(t => el('option', {value: t}, t)));
       sel.value = r.type; sel.title = NT.wikiShort(r.type);
       sel.addEventListener('change', () => { r.type = sel.value; sel.title = NT.wikiShort(r.type); NT.changed(0); updateRow(r); });
       v.inputs.type = sel; v.inputs.ttl = input(r, 'ttl'); v.inputs.rdata = input(r, 'rdata');
@@ -129,7 +131,9 @@
     NT.rows.forEach(updateRow);
     const c = NT.counts;
     $('rCounts').textContent = `${NT.rows.length} Einträge` + (c ? ` · ${c.new} neu/geändert · ${c.delete} zu löschen/ersetzen` : '');
-    $('rInfo').textContent = NT.loaded ? `Stand von netcup geladen (${NT.base.length} Einträge).` : 'Noch nicht von netcup geladen – Löschen/Ersetzen ist erst nach dem Laden möglich.';
+    const lbl = NT.providerLabel(), info = NT.providerInfo();
+    const ttlNote = info && info.ttl_matters === false ? ' TTL wird bei diesem Anbieter nicht pro Eintrag verglichen.' : '';
+    $('rInfo').textContent = NT.loaded ? `Stand von ${lbl} geladen (${NT.base.length} Einträge).${ttlNote}` : `Noch nicht von ${lbl} geladen – Löschen/Ersetzen ist erst nach dem Laden möglich.`;
     const box = $('rDelRows');
     box.replaceChildren(...NT.deletes.map(d => {
       const replaced = NT.rows.some(r => r.orig && r.orig.hostname === d.hostname && r.orig.type === d.type && r.orig.rdata === d.rdata);
@@ -169,10 +173,11 @@
     NT.setWorking(true);
     try {
       const d = await NT.api('records_verify', {records: NT.payloadRows()});
-      NT.rows.forEach((r, i) => { r.verify = d.results[i].found ? '✓ bei netcup vorhanden' : '✗ fehlt bei netcup'; });
+      const lbl = NT.providerLabel();
+      NT.rows.forEach((r, i) => { r.verify = d.results[i].found ? `✓ bei ${lbl} vorhanden` : `✗ fehlt bei ${lbl}`; });
       NT.emit('refreshed');
       const miss = d.results.filter(x => !x.found).length;
-      NT.toast(miss ? `${miss} von ${NT.rows.length} Einträgen fehlen bei netcup (noch nicht übertragen?).` : `Alle ${NT.rows.length} Einträge sind bei netcup gesetzt. ${d.info}`, miss ? 'err' : 'ok');
+      NT.toast(miss ? `${miss} von ${NT.rows.length} Einträgen fehlen bei ${lbl} (noch nicht übertragen?).` : `Alle ${NT.rows.length} Einträge sind bei ${lbl} gesetzt. ${d.info}`, miss ? 'err' : 'ok');
     } finally { NT.setWorking(false); }
   }));
 })();

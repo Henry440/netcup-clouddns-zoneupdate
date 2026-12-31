@@ -97,7 +97,7 @@
     }
     NT.upsert(idx, {hostname: b.hostname, type: 'TXT', rdata: b.rdata});
     if (A && A[kind] && kind !== 'dkim') { A[kind].found = true; A[kind].index = NT.rows.length - 1; if (idx !== null) A[kind].index = idx; }
-    NT.toast(kind.toUpperCase() + '-Eintrag ins Record-Set übernommen. Mit „Übertragen“ (Seitenleiste) wird er zu netcup geschrieben.', 'ok');
+    NT.toast(kind.toUpperCase() + '-Eintrag ins Record-Set übernommen. Mit „Übertragen“ (Seitenleiste) wird er an den Anbieter geschrieben.', 'ok');
   }
 
   const fields = {spf: ['spf_mech', 'spf_all'], dmarc: ['d_p', 'd_sp', 'd_np', 'd_t', 'd_adkim', 'd_aspf', 'd_rua', 'd_ruf', 'd_fo', 'd_pct'],

@@ -150,5 +150,5 @@ def report_changes(domain, report, source="Zone geladen"):
     elif has_changes(report):
         det = [f"+ {describe(e)}" for e in report["added"]] + [f"− {describe(e)}" for e in report["removed"]] \
             + [f"✎ {describe(o)}  →  {describe(n)}" for o, n in report["changed"]]
-        add_event(domain, "warn", "zone_changed", f"{source}: Änderung bei netcup erkannt – {text}", det[:60])
+        add_event(domain, "warn", "zone_changed", f"{source}: Änderung in der Zone erkannt – {text}", det[:60])
     return text
