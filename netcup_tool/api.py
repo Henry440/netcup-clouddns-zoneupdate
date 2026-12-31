@@ -5,9 +5,9 @@ import time
 from . import acme, apitls, backup, dyndns, caa, mailauth, mailcheck, schedule, security, state
 from .backends import apply_changes, opened
 from .common import clean_domain, domain_hint
-from .config import (APP, ACME_CAS, DATA_DIR, DEFAULT_TTL, SUPPORTED, acme_settings, ca_info, ensure_dirs,
-                     migrate_legacy_env, read_account, read_domains, read_env, validate_profile, validate_settings,
-                     write_domains, write_env)
+from .config import (APP, ACME_CAS, DATA_DIR, DEFAULT_TTL, DOMAIN_SETTING_KEYS, SUPPORTED, acme_input, acme_settings,
+                     ca_info, ensure_dirs, migrate_legacy_env, read_account, read_domains, read_env, validate_profile,
+                     validate_settings, write_domains, write_env)
 from .crypto import gen_key, have_openssl, openssl
 from .errors import UserError
 from .providers import (normalize_provider, provider_field_keys, provider_label, provider_list, provider_meta,
@@ -28,6 +28,8 @@ def domain_list(save_key):
                 "has_key": any(bool(p.get(k)) for k in secret)}
         for key in provider_field_keys(provider):
             item[key] = p.get(key, "") if (save_key or key not in secret) else ""
+        for key in DOMAIN_SETTING_KEYS:
+            item[key] = p.get(key, "")
         out.append(item)
     return out
 
@@ -41,19 +43,27 @@ def api_settings_get(payload):
 
 
 def api_settings_save(payload):
-    new = validate_settings(payload.get("settings") or {})
+    env_old = read_env()
+    raw_settings = dict(env_old)
+    raw_settings.update(payload.get("settings") or {})
+    new = validate_settings(raw_settings)
     keep = new["save_key"] == "1"
     prof = payload.get("profile")
     ensure_dirs()
     doms = read_domains()
     if prof and str(prof.get("domain") or "").strip():
-        p = validate_profile(prof, keep)
-        old = doms.get(p["domain"], {})
+        dom = str(prof.get("domain") or "").strip().lower().rstrip(".")
+        old = doms.get(dom, {})
+        merged = dict(old)
+        merged.update(prof)
+        p = validate_profile(merged, keep, fallback=old or env_old)
         if keep and old.get("provider") == p["provider"]:
             for key in secret_fields(p["provider"]):  # leeres Feld überschreibt keinen gespeicherten Key
                 if not p.get(key) and old.get(key):
                     p[key] = old[key]
         doms[p["domain"]] = p
+        if not new.get("domain"):
+            new["domain"] = p["domain"]
     write_domains(doms, keep)   # ohne „Key speichern“ werden vorhandene Schlüssel entfernt
     write_env(new)
     APP["first_run"] = False
@@ -71,7 +81,7 @@ def api_domain_delete(payload):
 
 
 def api_acme_info(payload):
-    s = acme_settings(payload)
+    s = acme_settings(acme_input(payload.get("domain"), payload))
     directory, ca_domain = ca_info(s)
     acc = read_account(directory) if directory else {}
     return {"directory": directory, "ca_domain": ca_domain, "account_uri": acc.get("kid", ""),
@@ -328,18 +338,18 @@ def api_caa_state(payload):
     domain = domain_hint(payload)
     recs = [normalize_record(r, domain) for r in payload.get("records") or []]
     rows = caa.rows_from_records(recs)
-    ca_domain = ca_info(acme_settings(payload.get("acme") or {}))[1] if payload.get("acme") else ""
+    ca_domain = ca_info(acme_settings(acme_input(domain, payload.get("acme") or {})))[1]
     return {"rows": rows, **caa.check_rows(rows, domain, ca_domain)}
 
 
 def api_caa_check(payload):
     domain = domain_hint(payload)
-    ca_domain = ca_info(acme_settings(payload.get("acme") or {}))[1] if payload.get("acme") else ""
+    ca_domain = ca_info(acme_settings(acme_input(domain, payload.get("acme") or {})))[1]
     return caa.check_rows(payload.get("rows") or [], domain, ca_domain)
 
 
 def api_caa_template(payload):
-    s = acme_settings(payload.get("acme") or {})
+    s = acme_settings(acme_input(domain_hint(payload), payload.get("acme") or {}))
     ca_domain = ca_info(s)[1] or str(payload.get("ca") or "").strip().lower()
     acc = read_account(ca_info(s)[0]).get("kid", "") if ca_info(s)[0] else ""
     return {"rows": caa.template(str(payload.get("name")), ca_domain, acc, s["acme_email"])}

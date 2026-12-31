@@ -73,6 +73,10 @@ SETTINGS_DEFAULTS = {
     "save_key": "0",
 }
 LEGACY_ENV_KEYS = ("api", "customer", "apikey", "apipassword")   # früher in der .env, jetzt je Domain in domains.json
+DOMAIN_SETTING_KEYS = ("timeout", "default_ttl", "insecure", "acme_email", "acme_ca", "acme_directory",
+                       "key_type", "acme_ttl", "dns_check", "dns_wait", "dns_interval")
+ACME_SETTING_KEYS = ("acme_email", "acme_ca", "acme_directory", "key_type", "acme_ttl",
+                     "dns_check", "dns_wait", "dns_interval")
 
 
 ENV_PREFIX = "NCTOOL_"
@@ -206,7 +210,22 @@ def validate_settings(d):
 
 # ---------------- Domains (je Domain eigene API und eigener Zugang) ----------------
 
-def validate_profile(d, save_key):
+def domain_settings(d, fallback=None):
+    """Einstellungen einer Domain (inkl. ACME) prüfen; fehlende Werte aus fallback/.env übernehmen."""
+    base = dict(SETTINGS_DEFAULTS)
+    if fallback:
+        for key in DOMAIN_SETTING_KEYS:
+            if key in fallback and fallback[key] is not None:
+                base[key] = fallback[key]
+    src = dict(base)
+    for key in DOMAIN_SETTING_KEYS:
+        if key in d and d[key] is not None:
+            src[key] = d[key]
+    out = validate_settings(src)
+    return {key: out[key] for key in DOMAIN_SETTING_KEYS}
+
+
+def validate_profile(d, save_key, fallback=None):
     dom = str(d.get("domain") or "").strip().lower().rstrip(".")
     if not DOMAIN_RE.match(dom):
         raise UserError(f"'{dom}' ist keine gültige Domain.")
@@ -223,32 +242,63 @@ def validate_profile(d, save_key):
             fields[key] = val
     p = {"domain": dom, "provider": provider}
     p.update(fields)
+    p.update(domain_settings(d, fallback))
     return p
 
 
-def _normalize_stored_profile(p):
+def _normalize_stored_profile(p, defaults=None):
     provider = normalize_provider(p.get("provider"), p.get("api"))
     out = {"domain": str(p["domain"]), "provider": provider}
     for key in provider_field_keys(provider):
         if key in p:
             out[key] = str(p.get(key, ""))
+    try:
+        out.update(domain_settings(p, defaults))
+    except UserError:
+        out.update(domain_settings({}, defaults))
     return out
 
 
 def read_domains():
-    """{domain: Profil}. Schlüssel sind nur enthalten, wenn sie gespeichert wurden."""
+    """{domain: Profil}. Schlüssel sind nur enthalten, wenn sie gespeichert wurden.
+    Jedes Profil enthält auch die eigenen allgemeinen Einstellungen und ACME-Daten der Domain."""
     try:
         data = json.loads(DOMAINS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    env = read_env()
     out = {}
     for p in data.get("domains", []) if isinstance(data, dict) else []:
         if isinstance(p, dict) and DOMAIN_RE.match(str(p.get("domain", ""))):
             try:
-                out[p["domain"]] = _normalize_stored_profile(p)
+                out[p["domain"]] = _normalize_stored_profile(p, env)
             except UserError:
                 continue
     return out
+
+
+def settings_for_domain(domain):
+    """Wirksame Einstellungen einer Domain: Profil der Domain, sonst globale Werte aus .env."""
+    env = read_env()
+    out = {key: env.get(key, SETTINGS_DEFAULTS[key]) for key in DOMAIN_SETTING_KEYS}
+    dom = str(domain or "").strip().lower().rstrip(".")
+    if dom:
+        prof = read_domains().get(dom)
+        if prof:
+            for key in DOMAIN_SETTING_KEYS:
+                if prof.get(key) is not None:
+                    out[key] = prof[key]
+    return out
+
+
+def acme_input(domain=None, supplied=None):
+    """ACME-Eingaben für eine Domain zusammenführen (Domain-Profil/-.env, dann explizit übergebene Werte)."""
+    src = settings_for_domain(domain)
+    if isinstance(supplied, dict):
+        for key in ACME_SETTING_KEYS:
+            if key in supplied and supplied[key] is not None:
+                src[key] = supplied[key]
+    return {key: src[key] for key in ACME_SETTING_KEYS}
 
 
 def write_domains(doms, save_key):
@@ -284,8 +334,9 @@ def migrate_legacy_env():
     if DOMAIN_RE.match(dom):
         keep = raw.get("save_key") == "1"
         try:
-            write_domains({dom: validate_profile({"domain": dom, "api": raw.get("api"), "customer": raw.get("customer"),
-                                                   "apikey": raw.get("apikey"), "apipassword": raw.get("apipassword")}, keep)}, keep)
+            prof = {"domain": dom, "api": raw.get("api"), "customer": raw.get("customer"),
+                    "apikey": raw.get("apikey"), "apipassword": raw.get("apipassword")}
+            write_domains({dom: validate_profile(prof, keep, fallback=raw)}, keep)
         except UserError:
             pass
 

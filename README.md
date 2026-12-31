@@ -15,6 +15,7 @@ DNS-Anbieter (pro Domain wählbar):
 - **IPv64.net** (API v2 mit API-Key; TTL fest 60 s; Record-Typen A, AAAA, CNAME, MX, TXT, NS, SRV, TLSA, CAA; NS/SOA bleiben schreibgeschützt; Änderungen werden einzeln übertragen, danach automatisch mit der Zone abgeglichen und offene Differenzen einmal nachgezogen)
 
 Bestehende `domains.json`-Profile mit `api: cloud|legacy` werden beim Laden automatisch auf das neue Provider-Schema abgebildet.
+Jede Domain hat eigene allgemeine Einstellungen (Timeout, Standard-TTL, TLS-Prüfung) und eigene ACME-Daten (E-Mail, CA, Schlüsselart, DNS-Wartezeit) in `domains.json`; ältere Profile ohne diese Felder übernehmen die globalen Werte aus `.env` als Fallback.
 
 Neu:
 - **Instanz-Backup** (Tab 13 „Backup“ sowie Aufgaben „Instanz-Backup erstellen“ und „Alte Instanz-Backups löschen“): verschlüsselter Export/Import der kompletten Instanz als `.nctbackup` (AES-256 + HMAC, PBKDF2) inklusive `.env`, `domains.json`, ACME-Konten, Zertifikaten, privaten Schlüsseln und Notizen; Import ersetzt die Instanz und legt vorher automatisch eine unverschlüsselte Sicherungskopie in `import-backups/` an. Automatische Backups landen in `instance-backups/` und können per Aufgabe nach Anzahl und/oder Alter bereinigt werden (das neueste bleibt erhalten).

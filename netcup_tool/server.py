@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .api import ROUTES
-from .config import APP, DATA_DIR, DEFAULT_TIMEOUT, ENV_FILE, SETTINGS_DEFAULTS, ensure_dirs, write_env
+from .config import APP, DATA_DIR, DEFAULT_TIMEOUT, ENV_FILE, SETTINGS_DEFAULTS, ensure_dirs, settings_for_domain, write_env
 from .errors import NetcupError, UserError
 from .schedule import start_scheduler
 from .tasks import LOG, TASKS
@@ -111,9 +111,16 @@ class Handler(BaseHTTPRequestHandler):
                 LOG.register_secret(payload.get(k))
             if isinstance(payload.get("params"), dict):
                 LOG.register_secret(payload["params"].get("password"))
-            STATE.insecure = bool(payload.get("insecure"))
+            insecure, timeout = payload.get("insecure"), payload.get("timeout")
+            if insecure is None or timeout in (None, ""):
+                eff = settings_for_domain(payload.get("domain"))
+                if insecure is None:
+                    insecure = eff["insecure"]
+                if timeout in (None, ""):
+                    timeout = eff["timeout"]
+            STATE.insecure = insecure is True or str(insecure).lower() in ("1", "true")
             try:
-                STATE.timeout = min(max(int(payload.get("timeout") or DEFAULT_TIMEOUT), 5), 600)
+                STATE.timeout = min(max(int(timeout or DEFAULT_TIMEOUT), 5), 600)
             except (TypeError, ValueError):
                 raise UserError("Der Timeout muss eine ganze Zahl in Sekunden sein (5–600).")
             if label:

@@ -19,8 +19,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from .config import (ACME_CAS, DATA_DIR, DEFAULT_TIMEOUT, DOMAIN_RE, acme_dir, acme_settings, ca_info,
-                     write_private)
+from .config import (ACME_CAS, DATA_DIR, DEFAULT_TIMEOUT, DOMAIN_RE, acme_dir, acme_input, acme_settings,
+                     ca_info, settings_for_domain, write_private)
 from .backends import apply_changes, opened, with_backend
 from .caa import caa_allows, caa_parse
 from .common import clean_domain
@@ -261,11 +261,18 @@ def cert_params(payload):
             names.append(n)
     if not names:
         raise UserError("Bitte mindestens einen Namen auswählen (Domain und/oder Wildcard).")
-    s = acme_settings(payload.get("acme") or {})
+    eff = settings_for_domain(domain)
+    s = acme_settings(acme_input(domain, payload.get("acme") or {}))
     if not shutil.which("openssl"):
         raise UserError("OpenSSL wurde nicht gefunden – bitte installieren (siehe Hinweis im Abschnitt Zertifikate).")
+    insecure = payload.get("insecure")
+    if insecure is None:
+        insecure = eff["insecure"]
+    timeout = payload.get("timeout")
+    if timeout in (None, ""):
+        timeout = eff["timeout"]
     return {"domain": domain, "names": names, "s": s, "payload": dict(payload),
-            "insecure": bool(payload.get("insecure")), "timeout": payload.get("timeout")}
+            "insecure": insecure is True or str(insecure).lower() in ("1", "true"), "timeout": timeout}
 
 
 def challenge_host(name, domain):

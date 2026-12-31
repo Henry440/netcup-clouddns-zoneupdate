@@ -239,18 +239,30 @@ def conn(domain):
     env = read_env()
     for k in ALL_FIELDS:
         LOG.register_secret(prof.get(k))
-    out = {"provider": provider, "domain": domain, "insecure": env["insecure"] == "1", "timeout": env["timeout"]}
+    out = {"provider": provider, "domain": domain,
+           "insecure": str(prof.get("insecure", env["insecure"])).lower() in ("1", "true"),
+           "timeout": prof.get("timeout", env["timeout"])}
     for k in ALL_FIELDS:
         out[k] = prof.get(k, "")
+    for k in ("default_ttl", "acme_email", "acme_ca", "acme_directory", "key_type", "acme_ttl",
+              "dns_check", "dns_wait", "dns_interval"):
+        out[k] = prof.get(k, env.get(k, ""))
     return out
 
 
-def set_transport():
-    env = read_env()
-    STATE.insecure = env["insecure"] == "1"
+def set_transport(domain=None):
+    insecure, timeout = None, None
+    if domain:
+        prof = read_domains().get(domain)
+        if prof:
+            insecure, timeout = prof.get("insecure"), prof.get("timeout")
+    if insecure is None:
+        env = read_env()
+        insecure, timeout = env["insecure"], env["timeout"]
+    STATE.insecure = str(insecure).lower() in ("1", "true")
     try:
-        STATE.timeout = min(max(int(env["timeout"]), 5), 600)
-    except ValueError:
+        STATE.timeout = min(max(int(timeout), 5), 600)
+    except (TypeError, ValueError):
         STATE.timeout = 120
 
 
@@ -338,7 +350,7 @@ def run_cert_renew(task):
     names = meta.get("names") or [domain]
     c = conn(domain)
     payload = dict(c, apex=domain in names, wildcard=("*." + domain) in names,
-                   extra=",".join(n for n in names if n != domain and n != "*." + domain), acme=acme_settings(read_env()))
+                   extra=",".join(n for n in names if n != domain and n != "*." + domain), acme=acme_settings(c))
     pr = acme.cert_params(payload)
     if meta.get("key_type") in KEY_TYPES:
         pr["s"]["key_type"] = meta["key_type"]
@@ -587,7 +599,7 @@ def execute(task_id, manual=False):
     t0, status, msg, details = time.time(), "error", "", []
     try:
         with dl:
-            set_transport()
+            set_transport(task.get("domain") or None)
             if task.get("kind") == "instance_backup":
                 LOG.register_secret((task.get("params") or {}).get("password"))
             LOG.info("plan", f"{'Manueller' if manual else 'Geplanter'} Lauf: {task['name']}" + (f" ({task['domain']})" if task["domain"] else ""))
@@ -710,6 +722,7 @@ def api_sched_preview(payload):
     if domain not in read_domains():
         raise UserError("Bitte eine Domain aus der Liste wählen.")
     c = conn(domain)
+    set_transport(domain)
     be = opened(c)
     try:
         recs, _ = be.load()

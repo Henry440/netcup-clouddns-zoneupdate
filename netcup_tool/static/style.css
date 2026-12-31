@@ -137,6 +137,28 @@ code { padding:1px 5px; border-radius:4px; background:var(--surface-2); color:va
 @container (min-width:680px) { .grid.two { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @container (max-width:520px) { .f2 { grid-template-columns:minmax(0,1fr); } }
 
+/* ---- Domain- und Einstellungsansicht ---- */
+.panel-head { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px; }
+.panel-head p { margin:4px 0 0; }
+.dom-list { display:flex; flex-direction:column; gap:8px; margin-top:12px; }
+.dom-card { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; padding:12px 14px;
+            background:var(--surface-2); border:1px solid var(--line); border-radius:10px; }
+.dom-card.is-active { background:var(--accent-soft); border-color:var(--accent); box-shadow:inset 3px 0 0 var(--accent); }
+.dom-card-main { flex:1 1 260px; min-width:0; display:flex; flex-direction:column; gap:4px; }
+.dom-card-title { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.dom-card-title .chip { margin-left:0; }
+.dom-card-meta { display:flex; flex-wrap:wrap; gap:3px 14px; font-size:.8rem; color:var(--muted); }
+.dom-card-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-left:auto; }
+.domain-add-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; }
+.domain-add-row input { flex:1 1 240px; max-width:380px; }
+.account-head { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:10px; }
+.account-head h3 { margin-bottom:2px; }
+.form-section { margin:20px 0 8px; padding-top:14px; border-top:1px solid var(--line); font-size:.92rem; }
+.account-head + .form-section { margin-top:14px; padding-top:0; border-top:0; }
+.acme-scope { margin:-2px 0 10px; }
+.form-actions { margin-top:18px; padding-top:14px; border-top:1px solid var(--line); }
+.empty-note { padding:10px 2px; }
+
 /* ---- Formulare ---- */
 label { display:block; margin:12px 0 4px; color:var(--muted); font-size:.82rem; font-weight:600; }
 label.chk { display:flex; align-items:flex-start; gap:8px; margin:9px 0; color:var(--text); font-size:.9rem; font-weight:450; }

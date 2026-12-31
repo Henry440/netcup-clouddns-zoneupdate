@@ -5,12 +5,14 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 os.environ["NETCUPTOOL_HOME"] = tempfile.mkdtemp(prefix="nctool-test-")
 
-from netcup_tool import api, backends, config, ipv64_api, providers, state  # noqa: E402
+from netcup_tool import acme, api, backends, config, ipv64_api, providers, schedule, state  # noqa: E402
 from netcup_tool.errors import ApiError  # noqa: E402
 from netcup_tool.ipv64_api import Ipv64Backend  # noqa: E402
 from netcup_tool.records import normalize_record  # noqa: E402
@@ -119,6 +121,21 @@ class Handler(BaseHTTPRequestHandler):
                 r["type"] == typ and r["prefix"] == prefix and r["content"] == content)]
             return self._json(204) if len(STATE.records) < before else self._json(404, {"detail": "Not Found"})
         self._json(404, {"detail": "Not Found"})
+
+
+@contextmanager
+def isolated_config(env=None, raw_domains=None):
+    tmp = Path(tempfile.mkdtemp(prefix="nctool-cfg-"))
+    old_env, old_domains = config.ENV_FILE, config.DOMAINS_FILE
+    config.ENV_FILE, config.DOMAINS_FILE = tmp / ".env", tmp / "domains.json"
+    try:
+        if env is not None:
+            config.write_env(env)
+        if raw_domains is not None:
+            config.DOMAINS_FILE.write_text(json.dumps({"domains": raw_domains}, ensure_ascii=False), encoding="utf-8")
+        yield tmp
+    finally:
+        config.ENV_FILE, config.DOMAINS_FILE = old_env, old_domains
 
 
 class Ipv64Tests(unittest.TestCase):
@@ -377,6 +394,118 @@ class Ipv64Tests(unittest.TestCase):
         self.assertEqual(len([c for c in STATE.calls if c[0] == "DELETE"]), 1)
         self.assertTrue(be.last_errors)
         self.assertTrue(any(r["id"] == 1 for r in be.last_loaded))
+
+    def test_per_domain_settings_roundtrip_and_global_fallback(self):
+        env = dict(config.SETTINGS_DEFAULTS, timeout="77", default_ttl="600", insecure="0",
+                   acme_email="global@example.de", acme_ca="staging", key_type="rsa2048",
+                   acme_ttl="600", dns_check="wait", dns_wait="450", dns_interval="5", save_key="1")
+        with isolated_config(env, [{"domain": "example.de", "provider": "ipv64", "apikey": "K"}]):
+            old = config.read_domains()["example.de"]
+            self.assertEqual(old["timeout"], "77")
+            self.assertEqual(old["acme_email"], "global@example.de")
+            self.assertEqual(old["acme_ca"], "staging")
+            prof_a = {"domain": "example.de", "provider": "ipv64", "apikey": "K", "timeout": "45",
+                      "default_ttl": "1200", "insecure": "1", "acme_email": "a@example.de",
+                      "acme_ca": "custom", "acme_directory": "https://acme.example.test/directory",
+                      "key_type": "ec384", "acme_ttl": "120", "dns_check": "wait", "dns_wait": "300",
+                      "dns_interval": "3"}
+            prof_b = {"domain": "other.de", "provider": "netcup-cloud", "apikey": "K2",
+                      "timeout": "90", "acme_email": "b@example.de", "acme_ca": "letsencrypt",
+                      "key_type": "rsa3072"}
+            api.api_settings_save({"settings": {"domain": "example.de", "save_key": True}, "profile": prof_a})
+            api.api_settings_save({"settings": {"domain": "other.de", "save_key": True}, "profile": prof_b})
+            doms = config.read_domains()
+            self.assertEqual(doms["example.de"]["acme_email"], "a@example.de")
+            self.assertEqual(doms["example.de"]["acme_ca"], "custom")
+            self.assertEqual(doms["example.de"]["timeout"], "45")
+            self.assertEqual(doms["example.de"]["insecure"], "1")
+            self.assertEqual(doms["other.de"]["acme_email"], "b@example.de")
+            self.assertEqual(doms["other.de"]["acme_ca"], "letsencrypt")
+            self.assertEqual(doms["other.de"]["timeout"], "90")
+            self.assertEqual(doms["other.de"]["default_ttl"], "600")   # fehlt im Profil -> globaler Wert bleibt
+            self.assertEqual(config.read_env()["timeout"], "77")       # globale Werte unverändert
+            self.assertEqual(config.read_env()["acme_email"], "global@example.de")
+            listed = {x["domain"]: x for x in api.api_settings_get({})["domains"]}
+            self.assertEqual(listed["example.de"]["acme_email"], "a@example.de")
+            self.assertEqual(listed["example.de"]["default_ttl"], "1200")
+            self.assertEqual(listed["other.de"]["timeout"], "90")
+            self.assertEqual(listed["other.de"]["acme_directory"], "")
+
+    def test_legacy_env_migration_preserves_global_settings_per_domain(self):
+        with isolated_config(None, None):
+            config.ENV_FILE.write_text("\n".join([
+                "NCTOOL_DOMAIN=legacy.de", "NCTOOL_API=legacy", "NCTOOL_CUSTOMER=123",
+                "NCTOOL_APIKEY=K", "NCTOOL_APIPASSWORD=P", "NCTOOL_SAVE_KEY=1",
+                "NCTOOL_TIMEOUT=66", "NCTOOL_DEFAULT_TTL=4321", "NCTOOL_INSECURE=1",
+                "NCTOOL_ACME_EMAIL=legacy@example.de", "NCTOOL_ACME_CA=staging",
+                "NCTOOL_KEY_TYPE=rsa3072", "NCTOOL_ACME_TTL=900", "NCTOOL_DNS_CHECK=wait",
+                "NCTOOL_DNS_WAIT=700", "NCTOOL_DNS_INTERVAL=7",
+            ]) + "\n", encoding="utf-8")
+            data = api.api_settings_get({})
+            self.assertEqual([d["domain"] for d in data["domains"]], ["legacy.de"])
+            dom = data["domains"][0]
+            self.assertEqual(dom["provider"], "netcup-legacy")
+            self.assertEqual(dom["customer"], "123")
+            self.assertEqual(dom["apikey"], "K")
+            self.assertEqual(dom["timeout"], "66")
+            self.assertEqual(dom["default_ttl"], "4321")
+            self.assertEqual(dom["insecure"], "1")
+            self.assertEqual(dom["acme_email"], "legacy@example.de")
+            self.assertEqual(dom["acme_ca"], "staging")
+            self.assertEqual(dom["key_type"], "rsa3072")
+            self.assertEqual(dom["acme_ttl"], "900")
+            self.assertEqual(dom["dns_check"], "wait")
+            self.assertEqual(dom["dns_wait"], "700")
+            self.assertEqual(dom["dns_interval"], "7")
+            stored = json.loads(config.DOMAINS_FILE.read_text(encoding="utf-8"))["domains"][0]
+            self.assertEqual(stored["acme_email"], "legacy@example.de")
+            self.assertEqual(stored["timeout"], "66")
+
+    def test_schedule_and_acme_use_domain_settings_with_global_fallback(self):
+        env = dict(config.SETTINGS_DEFAULTS, timeout="77", default_ttl="600", insecure="0",
+                   acme_email="global@example.de", acme_ca="staging", key_type="rsa2048",
+                   acme_ttl="600", dns_check="wait", dns_wait="450", dns_interval="5", save_key="1")
+        raw = [{"domain": "example.de", "provider": "ipv64", "apikey": "K", "timeout": "33",
+                "default_ttl": "1800", "insecure": "1", "acme_email": "a@example.de",
+                "acme_ca": "custom", "acme_directory": "https://acme.example.test/directory",
+                "key_type": "ec384", "acme_ttl": "120", "dns_check": "wait", "dns_wait": "321",
+                "dns_interval": "4"}]
+        with isolated_config(env, raw):
+            c = schedule.conn("example.de")
+            self.assertEqual(c["timeout"], "33")
+            self.assertTrue(c["insecure"])
+            self.assertEqual(c["default_ttl"], "1800")
+            self.assertEqual(c["acme_email"], "a@example.de")
+            self.assertEqual(c["acme_ca"], "custom")
+            self.assertEqual(c["acme_directory"], "https://acme.example.test/directory")
+            schedule.set_transport("example.de")
+            self.assertTrue(schedule.STATE.insecure)
+            self.assertEqual(schedule.STATE.timeout, 33)
+            schedule.set_transport()
+            self.assertFalse(schedule.STATE.insecure)
+            self.assertEqual(schedule.STATE.timeout, 77)
+            info = api.api_acme_info({"domain": "example.de"})
+            self.assertEqual(info["directory"], "https://acme.example.test/directory")
+            tpl = api.api_caa_template({"domain": "example.de", "name": "iodef"})
+            self.assertEqual(tpl["rows"][0]["value"], "mailto:a@example.de")
+            with mock.patch.object(acme.shutil, "which", return_value="/usr/bin/openssl"):
+                p = acme.cert_params({"domain": "example.de", "apex": True, "wildcard": False,
+                                      "extra": "", "provider": "ipv64"})
+                self.assertEqual(p["s"]["acme_email"], "a@example.de")
+                self.assertEqual(p["s"]["acme_ca"], "custom")
+                self.assertEqual(p["s"]["acme_directory"], "https://acme.example.test/directory")
+                self.assertEqual(p["s"]["key_type"], "ec384")
+                self.assertEqual(p["s"]["dns_wait"], "321")
+                self.assertTrue(p["insecure"])
+                self.assertEqual(p["timeout"], "33")
+                p2 = acme.cert_params({"domain": "example.de", "provider": "ipv64", "timeout": "88",
+                                       "insecure": False, "acme": {"acme_email": "ui@example.de",
+                                       "acme_ca": "letsencrypt"}})
+                self.assertEqual(p2["s"]["acme_email"], "ui@example.de")
+                self.assertEqual(p2["s"]["acme_ca"], "letsencrypt")
+                self.assertEqual(p2["s"]["key_type"], "ec384")
+                self.assertFalse(p2["insecure"])
+                self.assertEqual(p2["timeout"], "88")
 
     def test_error_mapping(self):
         with self.assertRaises(ApiError) as cm:

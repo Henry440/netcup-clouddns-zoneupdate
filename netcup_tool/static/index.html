@@ -64,42 +64,62 @@
 
 <!-- 1 Einstellungen -->
 <section class="tab" id="tab-settings">
-  <h2>Einstellungen &amp; Setup</h2>
+  <h2>Einstellungen &amp; Domains</h2>
   <div class="panel">
     <h3 style="margin-top:0">Setup-Status</h3>
     <div id="setupInfo" class="small"></div>
     <div id="firstRun" class="hint hidden"></div>
     <div id="opensslWarn" class="hint warn hidden"><b>OpenSSL fehlt.</b> Für Zertifikate und DKIM-Schlüssel wird die Kommandozeilen-Version von OpenSSL benötigt
       (Linux: Paket <code>openssl</code>; Windows z. B. <code>winget install ShiningLight.OpenSSL.Light</code>) und muss im PATH liegen.</div>
-    <div class="row"><button id="btnTest" class="sec">Verbindung testen</button><span class="small" id="testInfo"></span></div>
+    <div class="row"><button class="sec small" id="apiTlsRun">TLS-Zertifikat der netcup-API prüfen <span data-wiki="apitls"></span></button></div>
+    <div id="apiTlsOut"></div>
   </div>
+
   <div class="panel">
-    <h3 style="margin-top:0">Domains <span data-wiki="multidomain"></span></h3>
-    <p class="small">Jede Domain hat ihren eigenen Zugang (DNS-Anbieter und Zugangsdaten). Die aktive Domain wählst du in der Seitenleiste oder hier. Beim Wechsel wird das Record-Set geleert.</p>
-    <div id="domTable"></div>
-    <div class="row"><input id="domAdd" placeholder="Neue Domain, z. B. zweite-domain.de" style="max-width:320px" autocomplete="off" spellcheck="false">
-      <button id="domAddBtn" class="sec">＋ Domain hinzufügen</button></div>
+    <div class="panel-head">
+      <div>
+        <h3 style="margin-top:0">Domains <span data-wiki="multidomain"></span></h3>
+        <p class="small">Jede Domain hat ihre eigenen Zugangsdaten, allgemeinen Einstellungen und ACME-Daten – inklusive eigener ACME-E-Mail.
+          Die aktive Domain wählst du in der Seitenleiste oder hier. Beim Wechsel wird das Record-Set geleert.</p>
+      </div>
+    </div>
+    <div id="domTable" class="dom-list"></div>
+    <div class="domain-add-row">
+      <input id="domAdd" placeholder="Neue Domain, z. B. zweite-domain.de" autocomplete="off" spellcheck="false">
+      <button id="domAddBtn" class="sec">＋ Domain anlegen</button>
+    </div>
+    <div class="hint small">Neue Domains starten mit den allgemeinen Standardwerten aus <code>.env</code> und bekommen danach ihre eigenen,
+      unabhängig gespeicherten Einstellungen.</div>
   </div>
-  <div class="panel">
-    <h3 style="margin-top:0">DNS-Zugang für <span id="accDomain">–</span></h3>
+
+  <div class="panel" id="domainPanel">
+    <div class="account-head">
+      <div>
+        <h3 style="margin-top:0">Einstellungen für <span id="accDomain">–</span></h3>
+        <div class="small">Gilt ausschließlich für die aktive Domain.</div>
+      </div>
+      <div class="row" style="margin-top:0"><button id="btnTest" class="sec small">Verbindung testen</button><span class="small" id="testInfo"></span></div>
+    </div>
+
+    <h4 class="form-section">DNS-Anbieter &amp; Zugang</h4>
     <div class="grid two">
       <div><label for="provider">DNS-Anbieter</label>
         <select id="provider"><option value="netcup-cloud">netcup CloudDNS</option><option value="netcup-legacy">netcup Legacy</option></select></div>
       <div data-cred="apikey"><label for="apikey" data-label="apikey">API-Key</label><input id="apikey" type="password" autocomplete="off" spellcheck="false"></div>
       <div data-cred="customer" class="hidden"><label for="customer" data-label="customer">Kundennummer (Legacy)</label><input id="customer" inputmode="numeric" autocomplete="off"></div>
       <div data-cred="apipassword" class="hidden"><label for="apipassword" data-label="apipassword">API-Passwort (Legacy)</label><input id="apipassword" type="password" autocomplete="off"></div>
+    </div>
+    <div class="hint small" id="apiHint"></div>
+
+    <h4 class="form-section">Allgemeine Einstellungen dieser Domain</h4>
+    <div class="grid two">
       <div><label for="timeout">API-Timeout (Sekunden)</label><input id="timeout" type="number" min="5" max="600" value="120" inputmode="numeric"></div>
       <div><label for="defttl">Standard-TTL (Sekunden, wenn nichts angegeben)</label><input id="defttl" type="number" min="1" value="86400" inputmode="numeric"></div>
     </div>
     <label class="chk"><input type="checkbox" id="insecure"><span>TLS-Zertifikatsfehler ignorieren <span class="small">(unsicher – nur bei TLS-Inspektion durch Firewall/Proxy; gilt auch für ACME)</span></span></label>
-    <label class="chk"><input type="checkbox" id="saveKey"><span>Zugangsdaten (API-Keys/Passwörter) speichern
-      <span class="small">(Klartext in <code>.netcuptool/domains.json</code>, Dateirechte nur für den Benutzer – nur auf vertrauenswürdigen Rechnern; sonst gelten Keys nur bis zum Beenden des Tools)</span></span></label>
-    <div class="hint small" id="apiHint"></div>
-    <div class="row"><button class="sec small" id="apiTlsRun">TLS-Zertifikat der netcup-API prüfen <span data-wiki="apitls"></span></button></div>
-    <div id="apiTlsOut"></div>
-  </div>
-  <div class="panel">
-    <h3 style="margin-top:0">Zertifikate (ACME)</h3>
+
+    <h4 class="form-section">Zertifikate (ACME) für diese Domain</h4>
+    <p class="small acme-scope">ACME-Konto, E-Mail und Validierungseinstellungen gelten nur für <b id="accDomainAcme">–</b>.</p>
     <div class="grid two">
       <div><label for="s_email">E-Mail für das ACME-Konto</label><input id="s_email" type="email" autocomplete="off" placeholder="admin@beispiel.de"></div>
       <div><label for="s_ca">Zertifizierungsstelle</label><select id="s_ca"></select></div>
@@ -113,9 +133,16 @@
       <div><label for="s_dnswait">Wartezeit bzw. Höchstdauer (s)</label><input id="s_dnswait" type="number" min="0" max="3600" value="900"></div>
       <div><label for="s_dnsint">Prüfintervall (Minuten)</label><input id="s_dnsint" type="number" min="1" max="30" value="2"></div>
     </div>
+    <div class="row form-actions"><button id="btnSave" class="sec">Jetzt speichern</button><span class="small" id="saveInfo"></span></div>
   </div>
-  <div class="row"><button id="btnSave" class="sec">Jetzt speichern</button><span class="small" id="saveInfo"></span></div>
-  <p class="small">Gespeichert wird automatisch bei jeder Änderung in <code id="envPath">.netcuptool/.env</code>.</p>
+
+  <div class="panel">
+    <h3 style="margin-top:0">Speicherung</h3>
+    <label class="chk"><input type="checkbox" id="saveKey"><span>Zugangsdaten (API-Keys/Passwörter) speichern
+      <span class="small">(Klartext in <code>.netcuptool/domains.json</code>, Dateirechte nur für den Benutzer – nur auf vertrauenswürdigen Rechnern; sonst gelten Keys nur bis zum Beenden des Tools)</span></span></label>
+    <p class="small">Änderungen werden automatisch gespeichert: Domain-Einstellungen in <code>.netcuptool/domains.json</code>,
+      allgemeine Standardwerte (Vorlage für neue Domains) und dieser Schalter in <code id="envPath">.netcuptool/.env</code>.</p>
+  </div>
 </section>
 
 <!-- 2 Zonendatei -->
