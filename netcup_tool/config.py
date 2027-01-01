@@ -82,7 +82,7 @@ ACME_SETTING_KEYS = ("acme_email", "acme_ca", "acme_directory", "key_type", "acm
 ENV_PREFIX = "NCTOOL_"
 
 
-README_TEXT = """Datenordner des netcup Zonen-Import-Tools
+README_TEXT = """Datenordner von DNS-Tools
 ==========================================
 .env                         Einstellungen (ohne API-Key, solange „Key in .env speichern“ aus ist)
 domains.json                 Domains mit DNS-Anbieter und Zugangsdaten (Schlüssel nur, wenn „Key speichern“ an ist)
@@ -149,7 +149,7 @@ def write_private(path, data):
 
 
 def write_env(s):
-    lines = ["# netcup Zonen-Import – Einstellungen (wird vom Tool geschrieben, manuelles Editieren ist möglich)",
+    lines = ["# DNS-Tools – Einstellungen (wird vom Tool geschrieben, manuelles Editieren ist möglich)",
              "# Zugangsdaten je Domain stehen in domains.json (API-Key nur bei NCTOOL_SAVE_KEY=1)."]
     for k in SETTINGS_DEFAULTS:
         lines.append(f"{ENV_PREFIX}{k.upper()}={_env_quote(str(s.get(k, '')))}")

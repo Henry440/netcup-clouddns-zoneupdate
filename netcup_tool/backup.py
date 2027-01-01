@@ -24,6 +24,7 @@ from .config import DATA_DIR, ensure_dirs, write_private
 from .crypto import openssl
 from .errors import UserError
 from .tasks import LOG
+from .version import APP_NAME, VERSION as APP_VERSION
 
 MAGIC = b"NCTBK1\n"
 FORMAT = "nctool-instance-backup"
@@ -216,7 +217,8 @@ def _build_manifest(entries, include_extra, created_at):
     except (OSError, ValueError):
         pass
     return {
-        "format": FORMAT, "version": VERSION, "created_at": created_at, "generator": "netcup-dns-tool",
+        "format": FORMAT, "version": VERSION, "created_at": created_at, "generator": APP_NAME,
+        "app_version": APP_VERSION,
         "include_extra": bool(include_extra),
         "domains": domains,
         "counts": {
@@ -459,7 +461,7 @@ def create_scheduled_backup(password, include_extra=True):
 
 
 def _filename():
-    return "netcup-instance-" + time.strftime("%Y%m%d-%H%M%S") + ".nctbackup"
+    return "dns-tools-instance-" + time.strftime("%Y%m%d-%H%M%S") + ".nctbackup"
 
 
 def api_instance_export(payload):

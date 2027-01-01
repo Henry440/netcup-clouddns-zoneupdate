@@ -14,6 +14,7 @@ from .providers import (normalize_provider, provider_field_keys, provider_label,
                         secret_fields, supported_types)
 from .records import (check_record, diff_sets, is_system, key_of, merge_zone, normalize_record, plan_changes)
 from .tasks import LOG, TASKS
+from .version import APP_NAME, VERSION
 from .zonefile import export_zone, parse_zone, txt_rdata
 
 
@@ -38,6 +39,7 @@ def api_settings_get(payload):
     migrate_legacy_env()
     env = read_env()
     return {"settings": env, "domains": domain_list(env["save_key"] == "1"), "first_run": APP["first_run"], "dir": str(DATA_DIR),
+            "app": APP_NAME, "version": VERSION,
             "openssl": have_openssl(), "cas": {k: v[0] for k, v in ACME_CAS.items()},
             "supported": sorted(SUPPORTED), "providers": provider_list()}
 

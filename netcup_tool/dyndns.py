@@ -9,6 +9,7 @@ from .common import clean_domain
 from .config import DATA_DIR, write_private
 from .errors import UserError
 from .records import HOST_RE, normalize_record
+from .version import user_agent
 
 # Feste, kostenlose Dienste (kein Konto/Key nötig), jeweils reine IPv4- bzw. IPv6-Endpunkte
 SERVICES = {"ipify": ("ipify.org", "https://api4.ipify.org", "https://api6.ipify.org"),
@@ -34,7 +35,7 @@ def detect_ip(version, extra_url="", service=DEFAULT_SERVICE):
     errs = []
     for url in _urls(version, service, extra_url):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "netcup-tool-dyndns"})
+            req = urllib.request.Request(url, headers={"User-Agent": user_agent("DynDNS")})
             with urllib.request.urlopen(req, timeout=10) as r:
                 txt = r.read(200).decode("ascii", "ignore").strip()
             ip = ipaddress.ip_address(txt)

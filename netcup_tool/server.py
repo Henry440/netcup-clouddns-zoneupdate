@@ -17,6 +17,7 @@ from .errors import NetcupError, UserError
 from .schedule import start_scheduler
 from .tasks import LOG, TASKS
 from .transport import STATE
+from .version import APP_NAME, VERSION
 
 STATIC = Path(__file__).resolve().parent / "static"
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -32,7 +33,7 @@ MAX_LARGE_BODY = 80_000_000
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "NetcupTool"
+    server_version = f"{APP_NAME}/{VERSION}"
 
     def log_message(self, *a):  # kein Zugriffslog auf der Konsole
         pass
@@ -54,7 +55,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def need_auth(self):
         self.send_response(401)
-        self.send_header("WWW-Authenticate", 'Basic realm="netcup-tool", charset="UTF-8"')
+        self.send_header("WWW-Authenticate", f'Basic realm="{APP_NAME}", charset="UTF-8"')
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -170,7 +171,7 @@ def main(argv=None):
     server = ThreadingHTTPServer((bind, port), Handler)
     url = f"http://{'127.0.0.1' if bind in ('0.0.0.0', '::') else bind}:{port}"
     LOG.info("server", f"Gestartet auf {url}, Datenordner {DATA_DIR}")
-    print(f"Netcup DNS-Tool läuft auf {url}  (Beenden mit Strg+C)")
+    print(f"{APP_NAME} {VERSION} läuft auf {url}  (Beenden mit Strg+C)")
     start_scheduler()
     LOG.info("plan", "Aufgabenplaner gestartet (geplante Aufgaben laufen, solange das Tool läuft).")
     if not no_browser:

@@ -1,4 +1,6 @@
-# Netcup DNS-Tool
+# DNS-Tools
+
+Version: `1.0.0-dev` (zentral in `netcup_tool/version.py`, Schema `x.y.z` optional mit `-dev`)
 
 Start: `python start.py [port]` (Standard 8080) – öffnet http://127.0.0.1:8080
 Dauerbetrieb für geplante Aufgaben ohne Browser: `python start.py 8080 --no-browser`

@@ -247,7 +247,8 @@
     $('saveKey').checked = s.save_key === '1';
     $('envPath').textContent = d.dir + '/.env';
     $('opensslWarn').classList.toggle('hidden', d.openssl);
-    $('setupInfo').textContent = `Datenordner: ${d.dir} · OpenSSL: ${d.openssl ? 'gefunden' : 'fehlt'} · API-Keys gespeichert: ${s.save_key === '1' ? 'ja' : 'nein'} · Domains: ${d.domains.length}`;
+    $('appVersion').textContent = 'v' + d.version;
+    $('setupInfo').textContent = `Version: ${d.version} · Datenordner: ${d.dir} · OpenSSL: ${d.openssl ? 'gefunden' : 'fehlt'} · API-Keys gespeichert: ${s.save_key === '1' ? 'ja' : 'nein'} · Domains: ${d.domains.length}`;
     if (d.first_run) {
       $('firstRun').classList.remove('hidden');
       $('firstRun').textContent = 'Erster Start: Der Ordner ' + d.dir + ' wurde angelegt. Bitte Zugang und – für Zertifikate – ACME-E-Mail und CA prüfen. Die Einstellungen bleiben für weitere Starts erhalten.';

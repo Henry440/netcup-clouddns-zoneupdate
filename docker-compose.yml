@@ -1,8 +1,8 @@
 services:
-  netcup-tool:
+  dns-tools:
     build: .
-    image: netcup-tool:latest
-    container_name: netcup-tool
+    image: dns-tools:latest
+    container_name: dns-tools
     restart: unless-stopped
     ports:
       # Standard: nur vom Docker-Host aus erreichbar. Für das LAN: "8080:8080" (dann unbedingt Login setzen!)

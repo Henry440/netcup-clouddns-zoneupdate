@@ -30,6 +30,7 @@ from .providers import normalize_provider, provider_label
 from .records import key_of, normalize_record, rec_key
 from .tasks import LOG, TASKS
 from .transport import STATE, ssl_context
+from .version import user_agent
 
 def der_to_raw(der, size=32):
     """ECDSA-Signatur DER (SEQUENCE{r,s}) -> r||s fester Länge (JWS ES256)."""
@@ -81,7 +82,7 @@ class Acme:
     def http(self, method, url, data=None, headers=None):
         ctx = ssl_context()
         req = urllib.request.Request(url, data=data, method=method,
-                                     headers={"User-Agent": "netcup-zone-import", **(headers or {})})
+                                     headers={"User-Agent": user_agent(), **(headers or {})})
         try:
             with urllib.request.urlopen(req, timeout=getattr(STATE, "timeout", DEFAULT_TIMEOUT), context=ctx) as r:
                 return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
@@ -176,7 +177,7 @@ def doh(name, qtype):
     for base in ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"):
         try:
             req = urllib.request.Request(f"{base}?name={urllib.parse.quote(name)}&type={qtype}",
-                                         headers={"Accept": "application/dns-json", "User-Agent": "netcup-zone-import"})
+                                         headers={"Accept": "application/dns-json", "User-Agent": user_agent()})
             ctx = ssl_context()
             with urllib.request.urlopen(req, timeout=15, context=ctx) as r:
                 j = json.loads(r.read())
