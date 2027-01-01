@@ -1,7 +1,9 @@
 """Kryptografie-Helfer über die openssl-Kommandozeile (keine Python-Abhängigkeiten)."""
 import base64
+import os
 import shutil
 import subprocess
+import tempfile
 
 from .config import write_private
 from .errors import UserError
@@ -15,12 +17,17 @@ def b64u(b):
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
 
-def openssl(args, data=None, env=None):
+def _openssl_exe():
     exe = shutil.which("openssl")
     if not exe:
         raise UserError("OpenSSL wurde nicht gefunden. Für Zertifikate muss die Kommandozeilen-Version von OpenSSL "
                         "installiert und im PATH sein (Linux: Paket „openssl“; Windows z. B. über Git for Windows "
                         "oder winget install ShiningLight.OpenSSL.Light).")
+    return exe
+
+
+def openssl(args, data=None, env=None):
+    exe = _openssl_exe()
     try:
         p = subprocess.run([exe] + list(args), input=data, capture_output=True, timeout=120, env=env)
     except subprocess.TimeoutExpired:
@@ -28,6 +35,31 @@ def openssl(args, data=None, env=None):
     if p.returncode:
         raise UserError(f"OpenSSL-Fehler bei '{args[0]}': " + p.stderr.decode(errors="replace").strip()[:400])
     return p.stdout
+
+
+def openssl_with_pass(args, password, data=None, env=None, pass_flag="-pass"):
+    """OpenSSL mit Passphrase aus einer privaten temporären Datei statt aus argv/Umgebung aufrufen."""
+    secret = str(password or "").replace("\r", "").replace("\n", "")
+    fd, path = tempfile.mkstemp(prefix="nct-openssl-pass-")
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            fd = None
+            f.write(secret + "\n")
+        return openssl([*args, pass_flag, "file:" + path], data=data, env=env)
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 def gen_key(path, key_type):

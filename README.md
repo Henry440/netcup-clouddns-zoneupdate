@@ -31,6 +31,13 @@ Neu:
 - **Cron-Zeitplan** für Aufgaben (5 Felder, Kürzel wie @daily, mindestens alle 5 Minuten).
 - Mailserver-Prüfung läuft jetzt auch mit LibreSSL (macOS).
 
+## Sicherheit & Betrieb
+- **Zugriff**: Standardmäßig lauscht das Tool nur auf `127.0.0.1`. Ein Betrieb im LAN oder hinter einem Reverse-Proxy sollte immer über HTTPS und mit gesetztem Login (`NETCUPTOOL_USER`/`NETCUPTOOL_PASSWORD`, HTTP Basic) erfolgen; zusätzlich `NETCUPTOOL_ALLOWED_HOSTS` auf die tatsächlich genutzten Hostnamen/IPs setzen. Der Server sendet keine Versionssignatur, setzt Schutz-Header (u. a. CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy`) und akzeptiert nur JSON-POSTs von erlaubten Hosts/Origins.
+- **Geheimnisse**: API-Keys, Passwörter, Tokens und private SSH-Schlüssel werden nur gespeichert, wenn „Keys speichern“ aktiv ist, und liegen dann in Dateien mit Rechten `0600` (Verzeichnisse `0700`). Die Oberfläche erhält gespeicherte Geheimnisse **nie** zurück, sondern nur `has_…`-Merker und den Platzhalter „gespeichert – leer lassen zum Beibehalten“. Leer gelassene Felder behalten beim Speichern denselben Anbieter das gespeicherte Geheimnis; beim Anbieterwechsel werden sie nicht mitübernommen. In Logs, Aufgabenmeldungen und Fehlertexten werden bekannte Geheimnisse redigiert; unerwartete interne Fehler zeigen nur „Interner Fehler – bitte Protokoll prüfen.“.
+- **Backups**: `.nctbackup` nutzt AES-256-CBC mit PBKDF2-HMAC-SHA256 (600.000 Runden) und Encrypt-then-MAC (HMAC-SHA256 mit eigenem Schlüssel). Neue Backups benötigen ein Passwort mit **mindestens 12 Zeichen** (keine Zeilenumbrüche); ältere Backups im Format v1 (ab 8 Zeichen) bleiben importierbar. Das Passwort wird OpenSSL über eine private temporäre Datei (Rechte `0600`) übergeben, nie über Argumente oder Umgebung. Vor einem Import legt das Tool eine **unverschlüsselte** Sicherungskopie in `import-backups/` an – diese nach erfolgreichem Import löschen, wenn sie nicht mehr benötigt wird.
+- **Transport**: TLS-Zertifikate werden standardmäßig geprüft. „Zertifikatsfehler ignorieren“ (`insecure`) bzw. `NETCUP_CA_BUNDLE` nur bewusst und möglichst nur im vertrauenswürdigen Netz nutzen; Stalwart-Ziele mit `http://` werden beim Speichern ausdrücklich gewarnt. Eigene ACME-URLs müssen `https://` verwenden (Ausnahme Loopback), eigene DynDNS-URLs immer `https://`. SSH/SCP nutzt `StrictHostKeyChecking=accept-new` (Hostschlüssel beim ersten Kontakt in `deploy_known_hosts`, Rechte `0600`) und führt keine Remote-Befehle aus.
+- **Dateien**: `.netcuptool/` bzw. das Docker-Volume `./data` enthält private Schlüssel, Zertifikate und ggf. Zugangsdaten. Ordner nicht weitergeben, nicht einchecken und nur mit passenden Rechten sichern. Der Container läuft als Nicht-root (`uid 10001`), mit schreibgeschütztem Root-Dateisystem, `cap_drop: ALL`, `no-new-privileges` und einem tmpfs unter `/tmp`.
+
 ## Docker
 ```
 cp .env.example .env      # Passwort und ggf. erlaubte Hostnamen eintragen
@@ -39,7 +46,7 @@ docker compose up -d --build
 Aufruf: http://127.0.0.1:8080 (Port in der `.env`). Persistente Daten liegen in `./data` (= `.netcuptool`: Einstellungen, Zertifikate, Bereitstellungsziele, Backups, Aufgaben, Zustand) – diesen Ordner sichern; er enthält private Schlüssel und ggf. API-Keys.
 - Standardmäßig ist der Port nur auf dem Docker-Host erreichbar (`127.0.0.1:…`). Fürs LAN `ports` auf `"8080:8080"` ändern, `NETCUPTOOL_PASSWORD` setzen und die genutzte IP/den Hostnamen in `NETCUPTOOL_ALLOWED_HOSTS` eintragen. Mit Passwort fragt der Browser per HTTP-Basic-Login (nur über HTTPS/Reverse-Proxy oder vertrauenswürdiges Netz verwenden).
 - Geplante Aufgaben laufen im Container dauerhaft; dafür in den Einstellungen „Keys speichern“ aktivieren. Cron-Zeiten gelten in der Zeitzone `TZ`.
-- Das Image enthält `openssh-client` für SSH/SCP-Bereitstellungsziele.
+- Das Image enthält `openssh-client` für SSH/SCP-Bereitstellungsziele und basiert auf `python:3.12.10-slim-bookworm` (feste Version).
 - Ohne Docker unverändert: `python start.py [Port] [--no-browser]` (optional `--bind=0.0.0.0`).
 
 ## Forgejo: automatischer Container-Build
@@ -49,6 +56,7 @@ Der Workflow `.forgejo/workflows/build-container.yml` baut bei jedem Push auf `m
 Voraussetzungen:
 - Forgejo Runner mit Label `docker` und Docker-Zugriff (Docker-in-Docker oder `container.docker_host: automount`).
 - Repo-Secret `REGISTRY_TOKEN`: Forgejo Access Token des pushenden Benutzers mit Package-Schreibrecht (`write:package`).
+- Optional die Repository-Variable `DOCKER_HOST` auf den Docker-Endpunkt des Runners setzen (z. B. `tcp://172.19.0.3:2375` bei `container.docker_host: automount`). Ohne Variable nutzt die Docker-CLI den Standard-Socket (`unix:///var/run/docker.sock`).
 - Ältere Forgejo-Versionen lesen Workflows nur aus `.gitea/workflows/` – Datei dorthin kopieren.
 
 Image-Name z. B. in `docker-compose.yml` statt `build: .`:

@@ -17,21 +17,31 @@ jobs:
     runs-on: docker
     container:
       # Enthält Docker CLI; git/node werden für actions/checkout nachinstalliert.
-      image: docker:27-cli
+      image: docker:27.5.1-cli
+    env:
+      # Optional als Repository-Variable setzen, z. B. tcp://172.19.0.3:2375
+      # oder unix:///var/run/docker.sock (leer = Docker-Standard).
+      DOCKER_HOST: ${{ vars.DOCKER_HOST }}
+
     steps:
       - name: git und node installieren
         run: apk add --no-cache git nodejs
 
       - name: Repository auschecken
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.2.2
 
       - name: Image bauen und in die Forgejo-Registry pushen
         env:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
-          DOCKER_HOST: tcp://172.19.0.3:2375
 
         run: |
           set -eu
+
+          if [ -n "${DOCKER_HOST:-}" ]; then
+            export DOCKER_HOST
+          else
+            unset DOCKER_HOST
+          fi
 
           if [ -z "${REGISTRY_TOKEN:-}" ]; then
             echo "Secret REGISTRY_TOKEN fehlt (Access Token mit Package-Schreibrecht)." >&2

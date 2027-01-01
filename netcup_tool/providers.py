@@ -29,7 +29,7 @@ PROVIDERS = {
         "fields": [
             {"key": "apikey", "label": "API-Key", "type": "password", "secret": True},
             {"key": "customer", "label": "Kundennummer (Legacy)", "type": "text"},
-            {"key": "apipassword", "label": "API-Passwort (Legacy)", "type": "password"},
+            {"key": "apipassword", "label": "API-Passwort (Legacy)", "type": "password", "secret": True},
         ],
         "secret_fields": ("apikey", "apipassword"),
         "ttl_matters": False,

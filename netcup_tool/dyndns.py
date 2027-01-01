@@ -1,12 +1,13 @@
 """DynDNS: hält A- (und optional AAAA-)Records mit der aktuellen öffentlichen IP synchron."""
 import ipaddress
 import json
+import urllib.parse
 import urllib.request
 
 from . import state
 from .backends import apply_changes, opened
 from .common import clean_domain
-from .config import DATA_DIR, write_private
+from .config import DATA_DIR, ensure_private_dir, write_private
 from .errors import UserError
 from .records import HOST_RE, normalize_record
 from .version import user_agent
@@ -71,8 +72,18 @@ def validate_params(p):
     if service not in SERVICES and service not in ("auto", "custom"):
         raise UserError("Unbekannter IP-Dienst.")
     url = str(p.get("ip_url") or "").strip()
-    if service == "custom" and not url.startswith("https://"):
-        raise UserError("Die eigene IP-Abfrage-URL muss mit https:// beginnen.")
+    if service == "custom":
+        try:
+            u = urllib.parse.urlsplit(url)
+            _ = u.port
+        except ValueError:
+            raise UserError("Die eigene IP-Abfrage-URL ist ungültig.")
+        if (not url or len(url) > 2048 or any(c.isspace() for c in url) or u.scheme != "https"
+                or not u.hostname or u.username is not None or u.password is not None):
+            raise UserError("Die eigene IP-Abfrage-URL muss mit https:// beginnen, darf keine Zugangsdaten "
+                            "enthalten und höchstens 2048 Zeichen lang sein.")
+    else:
+        url = ""
     try:
         ttl = int(p.get("ttl") or 300)
     except (TypeError, ValueError):
@@ -91,7 +102,7 @@ def _state(domain):
 
 
 def _save(domain, st):
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(STATE_DIR)
     write_private(STATE_DIR / f"dyndns_{domain}.json", json.dumps(st))
 
 

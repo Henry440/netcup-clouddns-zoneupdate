@@ -482,7 +482,8 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(job2["state"], "ok", job2)
         self.assertIsNotNone(job2["result"])
         self.assertFalse(job2["deploy"][0]["ok"])
-        self.assertIn("Deployment kaputt", job2["deploy"][0]["message"])
+        self.assertEqual(job2["deploy"][0]["message"], "Interner Fehler – bitte Protokoll prüfen.")
+        self.assertNotIn("Deployment kaputt", "\n".join(job2["log"]))
         self.assertTrue(any("fehlgeschlagen" in line for line in job2["log"]))
 
     def test_backup_includes_target_configuration(self):

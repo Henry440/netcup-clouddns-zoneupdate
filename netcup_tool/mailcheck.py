@@ -126,7 +126,7 @@ def parse_cert(der):
         info["san"] = [cn.group(1).strip().lower()] if cn else []
     na = datetime.datetime.strptime(re.sub(r"\s+", " ", info["notafter"]).replace(" GMT", ""), "%b %d %H:%M:%S %Y")
     info["not_after"] = na.isoformat() + "Z"
-    info["days_left"] = (na - datetime.datetime.utcnow()).days
+    info["days_left"] = (na - datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)).days
     return info
 
 

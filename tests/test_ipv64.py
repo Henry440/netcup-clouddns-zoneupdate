@@ -446,7 +446,11 @@ class Ipv64Tests(unittest.TestCase):
             dom = data["domains"][0]
             self.assertEqual(dom["provider"], "netcup-legacy")
             self.assertEqual(dom["customer"], "123")
-            self.assertEqual(dom["apikey"], "K")
+            self.assertEqual(dom["apikey"], "")
+            self.assertEqual(dom["apipassword"], "")
+            self.assertTrue(dom["has_apikey"])
+            self.assertTrue(dom["has_apipassword"])
+            self.assertTrue(dom["has_key"])
             self.assertEqual(dom["timeout"], "66")
             self.assertEqual(dom["default_ttl"], "4321")
             self.assertEqual(dom["insecure"], "1")
@@ -460,6 +464,8 @@ class Ipv64Tests(unittest.TestCase):
             stored = json.loads(config.DOMAINS_FILE.read_text(encoding="utf-8"))["domains"][0]
             self.assertEqual(stored["acme_email"], "legacy@example.de")
             self.assertEqual(stored["timeout"], "66")
+            self.assertEqual(stored["apikey"], "K")
+            self.assertEqual(stored["apipassword"], "P")
 
     def test_schedule_and_acme_use_domain_settings_with_global_fallback(self):
         env = dict(config.SETTINGS_DEFAULTS, timeout="77", default_ttl="600", insecure="0",

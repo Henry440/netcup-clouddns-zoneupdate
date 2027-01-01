@@ -5,7 +5,6 @@ import json
 import os
 import sys
 import time
-import traceback
 import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,8 +31,23 @@ MAX_BODY = 5_000_000
 MAX_LARGE_BODY = 80_000_000
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = f"{APP_NAME}/{VERSION}"
+    server_version = APP_NAME
+
+    def version_string(self):
+        # Keine Versions-/Python-Signatur im Server-Header preisgeben.
+        return APP_NAME
+
+    def setup(self):
+        super().setup()
+        try:
+            self.connection.settimeout(60)
+        except OSError:
+            pass
 
     def log_message(self, *a):  # kein Zugriffslog auf der Konsole
         pass
@@ -47,8 +61,12 @@ class Handler(BaseHTTPRequestHandler):
         """Optionaler HTTP-Basic-Login (NETCUPTOOL_USER / NETCUPTOOL_PASSWORD); /healthz ist frei."""
         if not AUTH_PASS:
             return True
+        header = self.headers.get("Authorization") or ""
+        scheme, _, token = header.partition(" ")
+        if scheme.lower() != "basic" or not token:
+            return False
         try:
-            user, _, pw = base64.b64decode((self.headers.get("Authorization") or "")[6:]).decode().partition(":")
+            user, _, pw = base64.b64decode(token.strip(), validate=True).decode("utf-8").partition(":")
         except Exception:
             return False
         return hmac.compare_digest(user, AUTH_USER) & hmac.compare_digest(pw, AUTH_PASS)
@@ -65,8 +83,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+                         "frame-ancestors 'none'; form-action 'self'")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def send_json(self, code, obj):
         self.send_bytes(code, json.dumps(obj).encode(), "application/json; charset=utf-8")
@@ -91,12 +118,29 @@ class Handler(BaseHTTPRequestHandler):
         if not self.auth_ok():
             return self.need_auth()
         origin = self.headers.get("Origin")
-        if origin and urllib.parse.urlparse(origin).hostname not in LOCAL | EXTRA_HOSTS:
-            return self.send_json(403, {"ok": False, "error": "Anfragen von fremden Webseiten sind nicht erlaubt."})
+        if origin:
+            try:
+                ou = urllib.parse.urlsplit(origin)
+                _ = ou.port
+                origin_host = (ou.hostname or "").lower()
+            except ValueError:
+                return self.send_json(403, {"ok": False, "error": "Anfragen von fremden Webseiten sind nicht erlaubt."})
+            if (ou.scheme not in ("http", "https") or not origin_host
+                    or origin_host not in (LOCAL | EXTRA_HOSTS)
+                    or ou.path not in ("", "/") or ou.query or ou.fragment):
+                return self.send_json(403, {"ok": False, "error": "Anfragen von fremden Webseiten sind nicht erlaubt."})
         tid = None
         path = self.path
         try:
-            length = int(self.headers.get("Content-Length") or 0)
+            if self.headers.get("Transfer-Encoding"):
+                return self.send_json(400, {"ok": False, "error": "Transfer-Encoding wird nicht unterstützt."})
+            raw_len = self.headers.get("Content-Length")
+            try:
+                length = int(raw_len) if raw_len is not None else 0
+            except (TypeError, ValueError):
+                return self.send_json(400, {"ok": False, "error": "Ungültige Content-Length-Angabe."})
+            if length < 0:
+                return self.send_json(400, {"ok": False, "error": "Ungültige Content-Length-Angabe."})
             limit = MAX_LARGE_BODY if path in LARGE_BODY_PATHS else MAX_BODY
             if length > limit:
                 raise UserError(f"Anfrage zu groß (max. {limit // 1_000_000} MB).")
@@ -104,17 +148,17 @@ class Handler(BaseHTTPRequestHandler):
             if not route:
                 return self.send_json(404, {"ok": False, "error": "Unbekannter Endpunkt."})
             fn, label = route
+            if length > 0:
+                ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                if ctype != "application/json":
+                    return self.send_json(415, {"ok": False, "error": "Erwartet wird application/json."})
             try:
                 payload = json.loads(self.rfile.read(length) or b"{}")
-            except ValueError:
+            except (ValueError, UnicodeDecodeError):
                 raise UserError("Ungültige Anfrage (kein gültiges JSON).")
-            for k in ("apikey", "apipassword", "password", "private_key", "token"):
-                LOG.register_secret(payload.get(k))
-            if isinstance(payload.get("params"), dict):
-                LOG.register_secret(payload["params"].get("password"))
-            if isinstance(payload.get("target"), dict):
-                for k in ("private_key", "password", "token"):
-                    LOG.register_secret(payload["target"].get(k))
+            if not isinstance(payload, dict):
+                raise UserError("Ungültige Anfrage (JSON-Objekt erwartet).")
+            LOG.register_secrets(payload)
             insecure, timeout = payload.get("insecure"), payload.get("timeout")
             if insecure is None or timeout in (None, ""):
                 eff = settings_for_domain(payload.get("domain"))
@@ -137,17 +181,18 @@ class Handler(BaseHTTPRequestHandler):
                          + (f": {result['info']}" if isinstance(result, dict) and result.get("info") else ""))
             self.send_json(200, {"ok": True, **result})
         except (UserError, NetcupError) as e:
+            message = LOG.redact(str(e))
             if tid:
-                TASKS.finish(tid, "error", str(e))
+                TASKS.finish(tid, "error", message)
             if path not in NO_LOG:
-                LOG.error("api", f"{path[5:]}: {e}")
-            self.send_json(200, {"ok": False, "error": str(e)})
-        except Exception as e:  # unerwartet
-            traceback.print_exc()
+                LOG.error("api", f"{path[5:]}: {message}")
+            self.send_json(200, {"ok": False, "error": message})
+        except Exception as e:  # unerwartet – keine internen Details preisgeben
+            message = "Interner Fehler – bitte Protokoll prüfen."
             if tid:
-                TASKS.finish(tid, "error", str(e))
-            LOG.error("api", f"{path[5:]}: Interner Fehler: {e}")
-            self.send_json(500, {"ok": False, "error": f"Interner Fehler: {e}"})
+                TASKS.finish(tid, "error", message)
+            LOG.error("api", f"{path[5:]}: unerwarteter Fehler ({type(e).__name__})")
+            self.send_json(500, {"ok": False, "error": message})
 
 
 def main(argv=None):
@@ -168,7 +213,7 @@ def main(argv=None):
     if bind not in ("127.0.0.1", "localhost", "::1") and not AUTH_PASS:
         print("WARNUNG: Das Tool lauscht auf %s ohne Anmeldung. Es verwaltet API-Keys – bitte NETCUPTOOL_USER/NETCUPTOOL_PASSWORD "
               "setzen oder den Port nur lokal bzw. hinter einem Reverse-Proxy mit Login veröffentlichen." % bind)
-    server = ThreadingHTTPServer((bind, port), Handler)
+    server = Server((bind, port), Handler)
     url = f"http://{'127.0.0.1' if bind in ('0.0.0.0', '::') else bind}:{port}"
     LOG.info("server", f"Gestartet auf {url}, Datenordner {DATA_DIR}")
     print(f"{APP_NAME} {VERSION} läuft auf {url}  (Beenden mit Strg+C)")

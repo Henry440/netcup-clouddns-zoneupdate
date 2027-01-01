@@ -6,8 +6,8 @@ from . import acme, apitls, backup, deploy, dyndns, caa, mailauth, mailcheck, sc
 from .backends import apply_changes, opened
 from .common import clean_domain, domain_hint
 from .config import (APP, ACME_CAS, DATA_DIR, DEFAULT_TTL, DOMAIN_SETTING_KEYS, SUPPORTED, acme_input, acme_settings,
-                     ca_info, ensure_dirs, migrate_legacy_env, read_account, read_domains, read_env, validate_profile,
-                     validate_settings, write_domains, write_env)
+                     all_secret_fields, ca_info, ensure_dirs, ensure_private_dir, migrate_legacy_env, read_account,
+                     read_domains, read_env, validate_profile, validate_settings, write_domains, write_env)
 from .crypto import gen_key, have_openssl, openssl
 from .errors import UserError
 from .providers import (normalize_provider, provider_field_keys, provider_label, provider_list, provider_meta,
@@ -28,7 +28,11 @@ def domain_list(save_key):
         item = {"domain": p["domain"], "provider": provider,
                 "has_key": all(bool(p.get(k)) for k in required_fields(provider))}
         for key in provider_field_keys(provider):
-            item[key] = p.get(key, "") if (save_key or key not in secret) else ""
+            if key in secret:
+                item[key] = ""
+                item["has_" + key] = bool(p.get(key))
+            else:
+                item[key] = p.get(key, "")
         for key in DOMAIN_SETTING_KEYS:
             item[key] = p.get(key, "")
         out.append(item)
@@ -57,6 +61,11 @@ def api_settings_save(payload):
         dom = str(prof.get("domain") or "").strip().lower().rstrip(".")
         old = doms.get(dom, {})
         merged = dict(old)
+        old_provider = normalize_provider(old.get("provider"), old.get("api"))
+        new_provider = normalize_provider(prof.get("provider"), prof.get("api"))
+        if old_provider != new_provider:   # gespeicherte Geheimnisse nie auf einen anderen Anbieter übertragen
+            for key in all_secret_fields():
+                merged.pop(key, None)
         merged.update(prof)
         p = validate_profile(merged, keep, fallback=old or env_old)
         if keep and old.get("provider") == p["provider"]:
@@ -69,7 +78,7 @@ def api_settings_save(payload):
     write_domains(doms, keep)   # ohne „Key speichern“ werden vorhandene Schlüssel entfernt
     write_env(new)
     APP["first_run"] = False
-    return {"saved": True, "dir": str(DATA_DIR)}
+    return {"saved": True, "dir": str(DATA_DIR), "domains": domain_list(keep)}
 
 
 def api_domain_delete(payload):
@@ -322,14 +331,15 @@ def api_dkim_generate(payload):
     kt = str(payload.get("key_type") or "rsa2048")
     if kt not in ("rsa2048", "rsa4096", "ed25519"):
         raise UserError("Unbekannte Schlüsselart.")
-    d = DATA_DIR / "dkim" / domain
-    d.mkdir(parents=True, exist_ok=True)
+    d = ensure_private_dir(DATA_DIR / "dkim" / domain)
     path = d / f"{sel}-{time.strftime('%Y%m%d-%H%M%S')}.private.pem"
     gen_key(path, kt)
     der = openssl(["pkey", "-in", str(path), "-pubout", "-outform", "DER"])
     pub = base64.b64encode(der[-32:] if kt == "ed25519" else der).decode()
+    private_pem = path.read_text(encoding="utf-8")
+    LOG.register_secret(private_pem)
     LOG.info("dkim", f"DKIM-Schlüssel {kt} für {sel}._domainkey.{domain} erzeugt ({path})")
-    return {"selector": sel, "key_type": kt, "public_key": pub, "private_pem": path.read_text(), "path": str(path),
+    return {"selector": sel, "key_type": kt, "public_key": pub, "private_pem": private_pem, "path": str(path),
             "filename": path.name}
 
 

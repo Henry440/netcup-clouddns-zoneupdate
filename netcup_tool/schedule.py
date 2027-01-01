@@ -8,12 +8,12 @@ import os
 import re
 import threading
 import time
-import traceback
 
 from . import acme, apitls, backup, cron, dyndns, mailcheck, security, state
 from .backends import apply_changes, opened
 from .common import clean_domain
-from .config import DATA_DIR, DOMAIN_RE, KEY_TYPES, acme_settings, read_domains, read_env, write_private
+from .config import (DATA_DIR, DOMAIN_RE, KEY_TYPES, acme_settings, ensure_private_dir, read_domains, read_env,
+                     write_private)
 from .crypto import have_openssl
 from .errors import NetcupError, UserError
 from .providers import ALL_FIELDS, normalize_provider, provider_label, required_fields
@@ -43,12 +43,19 @@ STATUS_ORDER = {"ok": 0, "info": 0, "warn": 1, "error": 2}
 def load_tasks():
     try:
         d = json.loads(TASKS_FILE.read_text(encoding="utf-8"))
-        return d.get("tasks", []) if isinstance(d, dict) else []
+        tasks = d.get("tasks", []) if isinstance(d, dict) else []
     except (OSError, ValueError):
         return []
+    for t in tasks:
+        if isinstance(t, dict):
+            LOG.register_secret((t.get("params") or {}).get("password"))
+    return tasks
 
 
 def save_tasks(tasks):
+    for t in tasks:
+        if isinstance(t, dict):
+            LOG.register_secret((t.get("params") or {}).get("password"))
     write_private(TASKS_FILE, json.dumps({"tasks": tasks}, indent=1, ensure_ascii=False))
 
 
@@ -57,9 +64,11 @@ def add_run(task, status, message, secs, details):
         runs = json.loads(RUNS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         runs = []
+    message = LOG.redact(str(message))
+    details = [LOG.redact(str(d)) for d in (details or [])][:40]
     runs.append({"ts": state._now(), "task": task["id"], "name": task["name"], "domain": task["domain"],
-                 "kind": task["kind"], "status": status, "message": message, "secs": round(secs, 1), "details": details[:40]})
-    RUNS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                 "kind": task["kind"], "status": status, "message": message, "secs": round(secs, 1), "details": details})
+    ensure_private_dir(RUNS_FILE.parent)
     write_private(RUNS_FILE, json.dumps(runs[-200:], ensure_ascii=False))
 
 
@@ -212,8 +221,10 @@ def validate_task(d, old=None):
         raw_pw = str((d.get("params") or {}).get("password") or "")
         if not raw_pw and old and (old.get("params") or {}).get("password"):
             raw_pw = str(old["params"]["password"])
-        if len(raw_pw) < 8:
-            raise UserError("Das Backup-Passwort muss mindestens 8 Zeichen lang sein.")
+        if len(raw_pw) < 12:
+            raise UserError("Das Backup-Passwort muss mindestens 12 Zeichen lang sein.")
+        if any(ch in raw_pw for ch in ("\r", "\n", "\x00")):
+            raise UserError("Das Backup-Passwort darf keine Zeilenumbrüche enthalten.")
         params["password"] = raw_pw
         LOG.register_secret(raw_pw)
     t.update({"id": (old or {}).get("id") or os.urandom(4).hex(), "name": name[:80], "kind": kind, "domain": domain,
@@ -310,8 +321,7 @@ def prune_backups(domain, keep_count, keep_days):
 def run_zone_backup(task):
     p, domain = task["params"], task["domain"]
     recs, text, tm = load_and_observe(task)
-    d = BACKUP_DIR / domain
-    d.mkdir(parents=True, exist_ok=True)
+    d = ensure_private_dir(BACKUP_DIR / domain)
     existing = sorted(d.glob("*.zone"), reverse=True)
     body = export_zone([norm_rec(e, domain) for e in recs], domain, True)
     if p.get("only_on_change") and existing:
@@ -332,7 +342,7 @@ def local_cert(domain):
         metas = sorted(base.glob("*/meta.json"), reverse=True)
         m = json.loads(metas[0].read_text(encoding="utf-8"))
         exp = datetime.datetime.strptime(m["not_after"][:19], "%Y-%m-%dT%H:%M:%S")
-        return m, (exp - datetime.datetime.utcnow()).total_seconds() / 86400
+        return m, (exp - datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)).total_seconds() / 86400
     except (OSError, ValueError, KeyError, IndexError):
         return None, None
 
@@ -444,7 +454,7 @@ def run_healthcheck(task):
                     bad.append(host)
             add("warn" if bad else "ok", "Nameserver", ("nicht per UDP/53 erreichbar: " + ", ".join(bad)) if bad else "alle antworten: " + ", ".join(h for h, _ in ns))
     except Exception as e:
-        add("warn", "Nameserver", f"Prüfung nicht möglich: {e}")
+        add("warn", "Nameserver", f"Prüfung nicht möglich ({type(e).__name__})")
     meta, days = local_cert(domain)
     if not meta:
         add("info", "Zertifikat", "hier noch keines erzeugt")
@@ -614,10 +624,10 @@ def execute(task_id, manual=False):
             LOG.info("plan", f"{'Manueller' if manual else 'Geplanter'} Lauf: {task['name']}" + (f" ({task['domain']})" if task["domain"] else ""))
             status, msg, details = RUNNERS[task["kind"]](task)
     except (UserError, NetcupError) as e:
-        status, msg = "error", str(e)
+        status, msg = "error", LOG.redact(str(e))
     except Exception as e:
-        traceback.print_exc()
-        status, msg = "error", f"Interner Fehler: {e}"
+        LOG.error("plan", f"{task.get('name')}: unerwarteter Fehler ({type(e).__name__})")
+        status, msg = "error", "Interner Fehler – bitte Protokoll prüfen."
     secs = time.time() - t0
     LOG.add({"ok": "info", "warn": "warn", "error": "error"}[status], "plan", f"{task['name']}" + (f" ({task['domain']})" if task["domain"] else "") + f": {msg}")
     TASKS.finish(tid, "ok" if status != "error" else "error", msg)
@@ -654,7 +664,7 @@ def scheduler_loop():
         try:
             tick()
         except Exception as e:
-            LOG.error("plan", f"Scheduler-Fehler: {e}")
+            LOG.error("plan", f"Scheduler-Fehler ({type(e).__name__})")
         time.sleep(20)
 
 

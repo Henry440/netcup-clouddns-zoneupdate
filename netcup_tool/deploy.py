@@ -28,7 +28,7 @@ import urllib.request
 from pathlib import Path
 
 from . import acme, state
-from .config import CA_BUNDLE, DATA_DIR, DOMAIN_RE, read_domains, write_private
+from .config import CA_BUNDLE, DATA_DIR, DOMAIN_RE, ensure_private_dir, read_domains, write_private
 from .errors import NetcupError, UserError
 from .tasks import LOG
 from .transport import STATE
@@ -37,11 +37,12 @@ TARGETS_FILE = DATA_DIR / "targets.json"
 KNOWN_HOSTS_FILE = DATA_DIR / "deploy_known_hosts"
 TYPES = {"ssh": "SSH/SCP (Dateien)", "stalwart": "Stalwart Mailserver (JMAP)"}
 SECRET_FIELDS = ("private_key", "password", "token")
+MAX_JMAP_RESPONSE = 5 * 1024 * 1024
 FILE_NAMES = {"fullchain": "fullchain.pem", "privkey": "privkey.pem", "cert": "cert.pem", "chain": "chain.pem"}
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 FILE_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-USER_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-HOST_RE = re.compile(r"^[A-Za-z0-9._:\[\]-]{1,253}$")
+USER_RE = re.compile(r"^(?!-)[A-Za-z0-9._-]{1,64}$")
+HOST_RE = re.compile(r"^(?!-)[A-Za-z0-9._:\[\]-]{1,253}$")
 REMOTE_DIR_RE = re.compile(r"^/[A-Za-z0-9._/-]*$")
 _LOCK = threading.RLock()
 _SSH_LOCK = threading.Lock()
@@ -58,8 +59,8 @@ def read_store():
         raw = TARGETS_FILE.read_text(encoding="utf-8")
     except FileNotFoundError:
         return _store_default()
-    except OSError as e:
-        raise UserError(f"targets.json konnte nicht gelesen werden: {e}")
+    except OSError:
+        raise UserError("targets.json konnte nicht gelesen werden. Bitte Datei und Rechte prüfen.")
     try:
         data = json.loads(raw)
     except ValueError:
@@ -71,11 +72,14 @@ def read_store():
         if isinstance(data.get("targets"), list) else []
     out["status"] = data.get("status", {}) if isinstance(data.get("status"), dict) else {}
     out["remote"] = data.get("remote", {}) if isinstance(data.get("remote"), dict) else {}
+    for t in out["targets"]:
+        for key in SECRET_FIELDS:
+            LOG.register_secret(t.get(key))
     return out
 
 
 def _write_store(store):
-    TARGETS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(TARGETS_FILE.parent)
     write_private(TARGETS_FILE, json.dumps(store, indent=2, ensure_ascii=False) + "\n")
 
 
@@ -144,10 +148,16 @@ def _validate_url(value):
     url = str(value or "").strip().rstrip("/")
     if not url:
         raise UserError("Bitte die Stalwart-URL angeben.")
-    p = urllib.parse.urlparse(url)
-    if p.scheme not in ("http", "https") or not p.netloc or p.query or p.fragment:
+    if len(url) > 2048 or any(c.isspace() or ord(c) < 32 for c in url):
+        raise UserError("Die Stalwart-URL ist ungültig oder zu lang (maximal 2048 Zeichen).")
+    try:
+        p = urllib.parse.urlparse(url)
+        _ = p.port
+    except ValueError:
+        raise UserError("Die Stalwart-URL ist ungültig (Host/Port prüfen).")
+    if p.scheme not in ("http", "https") or not p.netloc or not p.hostname or p.query or p.fragment:
         raise UserError("Die Stalwart-URL muss mit http:// oder https:// beginnen und darf keine Parameter enthalten.")
-    if p.username or p.password:
+    if p.username is not None or p.password is not None:
         raise UserError("Zugangsdaten bitte in den dafür vorgesehenen Feldern angeben, nicht in der URL.")
     return url
 
@@ -169,12 +179,14 @@ def validate_target(d, old=None):
         host = str(d.get("host", old.get("host", "")) or "").strip()
         if host.startswith("[") and host.endswith("]"):
             host = host[1:-1]
-        if not host or not HOST_RE.match(host) or "/" in host or "@" in host:
-            raise UserError("Bitte einen gültigen SSH-Hostnamen oder eine IP-Adresse angeben.")
+        if (not host or host.startswith("-") or not HOST_RE.match(host)
+                or "/" in host or "@" in host or any(c.isspace() for c in host)):
+            raise UserError("Bitte einen gültigen SSH-Hostnamen oder eine IP-Adresse angeben "
+                            "(darf nicht mit '-' beginnen).")
         port = _int(d.get("port", old.get("port")), 1, 65535, "Der SSH-Port", 22)
         user = str(d.get("user", old.get("user", "")) or "").strip()
-        if not USER_RE.match(user):
-            raise UserError("Bitte einen gültigen SSH-Benutzernamen angeben.")
+        if user.startswith("-") or not USER_RE.match(user):
+            raise UserError("Bitte einen gültigen SSH-Benutzernamen angeben (darf nicht mit '-' beginnen).")
         remote_dir = str(d.get("remote_dir", old.get("remote_dir", "")) or "").strip()
         if not remote_dir or not REMOTE_DIR_RE.match(remote_dir):
             raise UserError("Der Zielordner muss ein absoluter Pfad sein (z. B. /etc/ssl/meindomain) und darf nur übliche Pfadzeichen enthalten.")
@@ -241,9 +253,16 @@ def validate_target(d, old=None):
             password = ""
         LOG.register_secret(password)
         LOG.register_secret(token)
+        insecure = _bool(d.get("insecure", old.get("insecure", False)))
+        if url.lower().startswith("http://"):
+            LOG.warn("deploy", f"Ziel „{name}“ nutzt unverschlüsseltes http:// für die Stalwart-API – Zugangsdaten "
+                               "und Zertifikat können mitgelesen werden. Besser https:// verwenden.")
+        if insecure:
+            LOG.warn("deploy", f"Ziel „{name}“ deaktiviert die TLS-Zertifikatsprüfung für Stalwart (nur bei "
+                               "selbstsigniertem Zertifikat im vertrauenswürdigen Netz verwenden).")
         base.update({"url": url, "auth_mode": mode, "username": username,
                      "password": password, "token": token,
-                     "insecure": _bool(d.get("insecure", old.get("insecure", False))),
+                     "insecure": insecure,
                      "reload": _bool(d.get("reload", old.get("reload", True)), True)})
     return base
 
@@ -412,7 +431,7 @@ def _deploy_ssh(t, domain, cert_dir, meta):
                 pass
             local_files.append(str(dst))
         known = KNOWN_HOSTS_FILE
-        known.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(known.parent)
         if not known.exists():
             write_private(known, "")
         try:
@@ -447,7 +466,7 @@ def _deploy_ssh(t, domain, cert_dir, meta):
             elif "timed out" in low or "connection timed out" in low:
                 msg = "SSH-Verbindung Zeitüberschreitung (Host/Port/Firewall prüfen)."
             else:
-                msg = err[-600:] or f"scp exit code {p.returncode}"
+                msg = _redact_text(err[-600:], t) or f"scp exit code {p.returncode}"
             raise NetcupError(msg)
         names = ", ".join((t.get("files") or {}).get(k) for k in ("fullchain", "privkey", "cert", "chain")
                           if (t.get("files") or {}).get(k))
@@ -479,6 +498,16 @@ def _redact_text(text, t=None):
     return text
 
 
+def _read_limited(resp, limit=MAX_JMAP_RESPONSE):
+    try:
+        data = resp.read(limit + 1)
+    except TypeError:   # Test-Doubles ohne Größenargument
+        data = resp.read()
+    if len(data) > limit:
+        raise NetcupError(f"Antwort des Servers ist zu groß (maximal {limit // (1024 * 1024)} MB).")
+    return data
+
+
 def _jmap_post(t, calls):
     endpoint = t["url"].rstrip("/")
     if not endpoint.endswith("/jmap"):
@@ -500,15 +529,15 @@ def _jmap_post(t, calls):
     elif CA_BUNDLE:
         try:
             ctx = ssl.create_default_context(cafile=CA_BUNDLE)
-        except OSError as e:
-            raise NetcupError(f"CA-Datei NETCUP_CA_BUNDLE konnte nicht geladen werden: {e}")
+        except OSError:
+            raise NetcupError("CA-Datei NETCUP_CA_BUNDLE konnte nicht geladen werden (Pfad/Rechte prüfen).")
     else:
         ctx = ssl.create_default_context()
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-            raw = resp.read()
+            raw = _read_limited(resp)
     except urllib.error.HTTPError as e:
-        raw = e.read()
+        raw = _read_limited(e)
         try:
             data = json.loads(raw.decode("utf-8", "replace"))
             detail = data.get("error") or data.get("detail") or data
@@ -530,7 +559,7 @@ def _jmap_post(t, calls):
             raise NetcupError(f"Stalwart: Zeitüberschreitung nach {timeout} s.")
         raise NetcupError(f"Stalwart nicht erreichbar ({e.reason}). URL/Netzwerk prüfen.")
     except (TimeoutError, OSError) as e:
-        raise NetcupError(f"Stalwart nicht erreichbar: {e}")
+        raise NetcupError(f"Stalwart nicht erreichbar ({type(e).__name__}).")
     try:
         return json.loads(raw.decode("utf-8"))
     except ValueError:
@@ -671,8 +700,8 @@ def deploy_domain(domain, target_id=None, cert_id=None, auto=False):
         except (UserError, NetcupError) as e:
             msg, ok = _redact_text(str(e), t), False
         except Exception as e:
-            LOG.error("deploy", f"Interner Fehler bei {domain} → {t.get('name')}: {e}")
-            msg, ok = f"Interner Fehler: {_redact_text(str(e), t)}", False
+            LOG.error("deploy", f"Interner Fehler bei {domain} → {t.get('name')} ({type(e).__name__})")
+            msg, ok = "Interner Fehler – bitte Protokoll prüfen.", False
         item = _record_status(domain, t, cert_id, ok, msg, meta)
         item["target_name"] = t.get("name") or t.get("id")
         item["ok"] = ok
@@ -700,9 +729,11 @@ def auto_deploy(domain, cert_id=None):
             return []
         return deploy_domain(domain, cert_id=cert_id, auto=True)
     except (UserError, NetcupError) as e:
-        LOG.error("deploy", f"Automatische Bereitstellung für {domain} fehlgeschlagen: {e}")
-        state.add_event(domain, "bad", "deploy", f"Automatische Bereitstellung fehlgeschlagen: {e}")
-        return [{"ok": False, "target_name": "Automatische Bereitstellung", "message": str(e)}]
+        message = LOG.redact(str(e))
+        LOG.error("deploy", f"Automatische Bereitstellung für {domain} fehlgeschlagen: {message}")
+        state.add_event(domain, "bad", "deploy", f"Automatische Bereitstellung fehlgeschlagen: {message}")
+        return [{"ok": False, "target_name": "Automatische Bereitstellung", "message": message}]
     except Exception as e:
-        LOG.error("deploy", f"Automatische Bereitstellung für {domain}: Interner Fehler: {e}")
-        return [{"ok": False, "target_name": "Automatische Bereitstellung", "message": f"Interner Fehler: {e}"}]
+        LOG.error("deploy", f"Automatische Bereitstellung für {domain}: unerwarteter Fehler ({type(e).__name__})")
+        msg = "Interner Fehler – bitte Protokoll prüfen."
+        return [{"ok": False, "target_name": "Automatische Bereitstellung", "message": msg}]

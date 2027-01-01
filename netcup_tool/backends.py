@@ -6,6 +6,7 @@ from .common import clean_domain
 from .errors import ApiError, NetcupError, UserError
 from .ipv64_api import Ipv64Backend
 from .legacy_api import LegacyBackend
+from .config import merge_saved_secrets
 from .providers import normalize_provider, provider_meta
 from .records import key_of
 from .technitium_api import TechnitiumBackend
@@ -19,6 +20,7 @@ BACKENDS = {
 
 
 def get_backend(payload):
+    payload = merge_saved_secrets(payload)
     provider = normalize_provider(payload.get("provider"), payload.get("api"))
     cls = BACKENDS.get(provider)
     if not cls:

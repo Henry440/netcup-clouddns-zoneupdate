@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 from .config import DATA_DIR, ensure_dirs, write_private
-from .crypto import openssl
+from .crypto import openssl, openssl_with_pass
 from .errors import UserError
 from .tasks import LOG
 from .version import APP_NAME, VERSION as APP_VERSION
@@ -29,9 +29,14 @@ from .version import APP_NAME, VERSION as APP_VERSION
 MAGIC = b"NCTBK1\n"
 FORMAT = "nctool-instance-backup"
 VERSION = 1
+ENVELOPE_VERSION = 2
+LEGACY_ENVELOPE_VERSION = 1
 PBKDF2_ITERATIONS = 600_000
-SALT_BYTES = 16
+LEGACY_SALT_BYTES = 16
+SALT_BYTES = 8
 IV_BYTES = 16
+MIN_PASSWORD = 12
+LEGACY_MIN_PASSWORD = 8
 MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 150 * 1024 * 1024
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
@@ -44,10 +49,12 @@ ALLOWED_PREFIXES = ("acme/", "certs/", "state/", "backups/", "dkim/")
 _HEADER_LEN = struct.Struct(">I")
 
 
-def _check_password(password):
+def _check_password(password, minimum=MIN_PASSWORD):
     password = str(password or "")
-    if len(password) < 8:
-        raise UserError("Das Backup-Passwort muss mindestens 8 Zeichen lang sein.")
+    if len(password) < minimum:
+        raise UserError(f"Das Backup-Passwort muss mindestens {minimum} Zeichen lang sein.")
+    if any(ch in password for ch in ("\r", "\n", "\x00")):
+        raise UserError("Das Backup-Passwort darf keine Zeilenumbrüche enthalten.")
     return password
 
 
@@ -55,17 +62,22 @@ def _derive(password, salt, iterations):
     return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations, dklen=64)
 
 
+def _mac_key(password, salt, iterations):
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), b"nct-mac-" + salt, iterations, dklen=32)
+
+
 def _encrypt(blob, password):
-    password = _check_password(password)
+    password = _check_password(password, MIN_PASSWORD)
+    LOG.register_secret(password)
     salt = os.urandom(SALT_BYTES)
-    iv = os.urandom(IV_BYTES)
-    keys = _derive(password, salt, PBKDF2_ITERATIONS)
-    cipher = openssl(["enc", "-aes-256-cbc", "-K", keys[:32].hex(), "-iv", iv.hex(), "-nosalt"], data=blob)
-    header = json.dumps({"format": FORMAT, "version": VERSION, "cipher": "aes-256-cbc", "kdf": "pbkdf2-sha256",
+    cipher = openssl_with_pass(
+        ["enc", "-aes-256-cbc", "-pbkdf2", "-iter", str(PBKDF2_ITERATIONS), "-md", "sha256", "-S", salt.hex()],
+        password, data=blob)
+    header = json.dumps({"format": FORMAT, "version": ENVELOPE_VERSION, "cipher": "aes-256-cbc", "kdf": "pbkdf2-sha256",
                          "iterations": PBKDF2_ITERATIONS, "salt": base64.b64encode(salt).decode(),
-                         "iv": base64.b64encode(iv).decode(), "mac": "hmac-sha256"}, separators=(",", ":")).encode("utf-8")
+                         "mac": "hmac-sha256"}, separators=(",", ":")).encode("utf-8")
     body = MAGIC + _HEADER_LEN.pack(len(header)) + header + cipher
-    mac = hmac.new(keys[32:], body, hashlib.sha256).digest()
+    mac = hmac.new(_mac_key(password, salt, PBKDF2_ITERATIONS), body, hashlib.sha256).digest()
     return body + mac
 
 
@@ -83,28 +95,47 @@ def _decrypt(raw, password):
     off = len(MAGIC) + 4
     try:
         header = json.loads(body[off:off + hlen].decode("utf-8"))
-        if header.get("format") != FORMAT or header.get("version") != VERSION:
+        if header.get("format") != FORMAT or header.get("version") not in (LEGACY_ENVELOPE_VERSION, ENVELOPE_VERSION):
             raise ValueError
+        version = int(header["version"])
         iterations = int(header.get("iterations"))
         if not 10_000 <= iterations <= 5_000_000:
             raise ValueError
         salt = base64.b64decode(header.get("salt") or "", validate=True)
-        iv = base64.b64decode(header.get("iv") or "", validate=True)
-        if len(salt) != SALT_BYTES or len(iv) != IV_BYTES:
+        iv = b""
+        if version == LEGACY_ENVELOPE_VERSION:
+            if len(salt) != LEGACY_SALT_BYTES:
+                raise ValueError
+            iv = base64.b64decode(header.get("iv") or "", validate=True)
+            if len(iv) != IV_BYTES:
+                raise ValueError
+        elif len(salt) != SALT_BYTES:
             raise ValueError
     except (ValueError, TypeError, KeyError, UnicodeDecodeError):
         raise UserError("Die Backup-Datei ist beschädigt oder hat ein unbekanntes Format.")
+    minimum = LEGACY_MIN_PASSWORD if version == LEGACY_ENVELOPE_VERSION else MIN_PASSWORD
     try:
-        password = _check_password(password)
+        password = _check_password(password, minimum)
     except UserError:
         raise UserError("Falsches Passwort oder Backup-Datei beschädigt.")
-    keys = _derive(password, salt, iterations)
-    expected = hmac.new(keys[32:], body, hashlib.sha256).digest()
+    if version == LEGACY_ENVELOPE_VERSION:
+        keys = _derive(password, salt, iterations)
+        expected = hmac.new(keys[32:], body, hashlib.sha256).digest()
+        if not hmac.compare_digest(mac, expected):
+            raise UserError("Falsches Passwort oder Backup-Datei beschädigt.")
+        cipher = body[off + hlen:]
+        try:
+            return openssl(["enc", "-d", "-aes-256-cbc", "-K", keys[:32].hex(), "-iv", iv.hex(), "-nosalt"], data=cipher)
+        except UserError:
+            raise UserError("Die Backup-Datei konnte nicht entschlüsselt werden (beschädigt).")
+    expected = hmac.new(_mac_key(password, salt, iterations), body, hashlib.sha256).digest()
     if not hmac.compare_digest(mac, expected):
         raise UserError("Falsches Passwort oder Backup-Datei beschädigt.")
     cipher = body[off + hlen:]
     try:
-        return openssl(["enc", "-d", "-aes-256-cbc", "-K", keys[:32].hex(), "-iv", iv.hex(), "-nosalt"], data=cipher)
+        return openssl_with_pass(
+            ["enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", str(iterations), "-md", "sha256", "-S", salt.hex()],
+            password, data=cipher)
     except UserError:
         raise UserError("Die Backup-Datei konnte nicht entschlüsselt werden (beschädigt).")
 
@@ -232,7 +263,7 @@ def _build_manifest(entries, include_extra, created_at):
 
 
 def build_backup(password, include_extra=True):
-    password = _check_password(password)
+    password = _check_password(password, MIN_PASSWORD)
     created_at = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
     entries = _collect_files(bool(include_extra))
     manifest = _build_manifest(entries, include_extra, created_at)
@@ -301,11 +332,8 @@ def _decode_b64(value):
 
 def _safety_copy(work_name):
     """Aktuellen Datenordner vor dem Import in import-backups/ sichern (funktioniert auch in Docker)."""
-    IMPORT_SAFETY_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        os.chmod(IMPORT_SAFETY_DIR, 0o700)
-    except OSError:
-        pass
+    from .config import ensure_private_dir
+    ensure_private_dir(IMPORT_SAFETY_DIR)
     ts = time.strftime("%Y%m%d-%H%M%S")
     dest = IMPORT_SAFETY_DIR / f"vor-import-{ts}"
     n = 2
@@ -331,7 +359,8 @@ def import_instance(raw, password):
         raise UserError("Die Backup-Datei ist zu groß (maximal 50 MB).")
     zf, files, manifest = _open_zip(raw, password)
     try:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        from .config import ensure_private_dir
+        ensure_private_dir(DATA_DIR)
         work = Path(tempfile.mkdtemp(prefix=".nct-import-", dir=str(DATA_DIR)))
     except OSError as e:
         zf.close()
@@ -349,9 +378,16 @@ def import_instance(raw, password):
             if len(data) != item["size"]:
                 raise UserError(f"Datei im Backup hat eine unerwartete Größe: {rel}")
             target = newdir / rel
-            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            ensure_private_dir(target.parent)
             write_private(target, data)
         zf.close()
+        for cfg_name in ("domains.json", "targets.json", "tasks.json"):
+            cfg = newdir / cfg_name
+            if cfg.is_file():
+                try:
+                    LOG.register_secrets(json.loads(cfg.read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    pass
         summary = _summary(manifest, len(raw))
         with schedule.LOCK:
             if schedule.RUNNING:
@@ -445,12 +481,8 @@ def prune_scheduled_backups(keep_count, keep_days):
 
 def create_scheduled_backup(password, include_extra=True):
     blob = build_backup(password, include_extra=include_extra)
-    d = INSTANCE_BACKUP_DIR
-    d.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(d, 0o700)
-    except OSError:
-        pass
+    from .config import ensure_private_dir
+    d = ensure_private_dir(INSTANCE_BACKUP_DIR)
     base = "instance-" + time.strftime("%Y%m%d-%H%M%S")
     name, n = base + ".nctbackup", 2
     while (d / name).exists():

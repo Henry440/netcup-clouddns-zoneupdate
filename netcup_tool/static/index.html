@@ -467,7 +467,7 @@
       <div class="small">Ein Zertifikat wird gelöscht, wenn es seit mindestens so vielen Tagen abgelaufen ist (0 = direkt nach Ablauf). Das aktuellste Zertifikat der Domain wird nie gelöscht – auch wenn es selbst abgelaufen ist. Zertifikat, Kette und privater Schlüssel werden entfernt.</div></div>
 
     <div class="kp hidden" data-kinds="instance_backup"><h4 style="margin:12px 0 4px">Instanz-Backup</h4>
-      <div class="grid two"><div><label for="sc_instpw">Backup-Passwort (mindestens 8 Zeichen)</label><input id="sc_instpw" type="password" minlength="8" autocomplete="new-password"></div></div>
+      <div class="grid two"><div><label for="sc_instpw">Backup-Passwort (mindestens 12 Zeichen)</label><input id="sc_instpw" type="password" minlength="12" autocomplete="new-password"></div></div>
       <div class="small">Erstellt ein vollständiges, verschlüsseltes Backup der Instanz als <code>.nctbackup</code> in <code>instance-backups/</code> (Einstellungen, Domains/Zugangsdaten, ACME-Konten, Zertifikate inklusive privater Schlüssel und Notizen, Aufgaben, Zustand, Zonen-Backups und DKIM-Schlüssel). Frühere Instanz-Backups werden nicht mit hineinkopiert. Das Passwort wird für den Hintergrundbetrieb in <code>tasks.json</code> gespeichert (Dateirechte nur für den Benutzer).</div></div>
 
     <div class="kp hidden" data-kinds="instance_backup_cleanup"><h4 style="margin:12px 0 4px">Aufbewahrung alter Instanz-Backups</h4>
@@ -556,8 +556,8 @@
       Das Passwort wird nirgends gespeichert und ist nicht wiederherstellbar.</p>
     <h4>Export</h4>
     <div class="grid two">
-      <div><label for="inst_pw">Backup-Passwort (mindestens 8 Zeichen)</label><input id="inst_pw" type="password" minlength="8" autocomplete="new-password"></div>
-      <div><label for="inst_pw2">Passwort wiederholen</label><input id="inst_pw2" type="password" minlength="8" autocomplete="new-password"></div>
+      <div><label for="inst_pw">Backup-Passwort (mindestens 12 Zeichen)</label><input id="inst_pw" type="password" minlength="12" autocomplete="new-password"></div>
+      <div><label for="inst_pw2">Passwort wiederholen</label><input id="inst_pw2" type="password" minlength="12" autocomplete="new-password"></div>
     </div>
     <label class="chk"><input type="checkbox" id="inst_extra" checked><span>Auch Aufgaben, Zustand, Zonen-Backups und DKIM-Schlüssel exportieren</span></label>
     <div class="row"><button id="instExport" class="sec">Verschlüsseltes Backup herunterladen</button><span class="small" id="instExportInfo"></span></div>
@@ -593,6 +593,6 @@
 <script src="/static/schedule.js"></script>
 <script src="/static/logs.js"></script>
 <script src="/static/wiki.js"></script>
-<script>NT.start();</script>
+<script src="/static/boot.js"></script>
 </body>
 </html>

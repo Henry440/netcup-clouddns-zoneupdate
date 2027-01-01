@@ -12,7 +12,6 @@ import ssl
 import tempfile
 import threading
 import time
-import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -20,17 +19,30 @@ import zipfile
 from pathlib import Path
 
 from .config import (ACME_CAS, DATA_DIR, DEFAULT_TIMEOUT, DOMAIN_RE, acme_dir, acme_input, acme_settings,
-                     ca_info, settings_for_domain, write_private)
+                     ca_info, ensure_private_dir, settings_for_domain, write_private)
 from .backends import apply_changes, opened, with_backend
 from .caa import caa_allows, caa_parse
 from .common import clean_domain
-from .crypto import b64u, gen_key, openssl
+from .crypto import b64u, gen_key, openssl, openssl_with_pass
 from .errors import NetcupError, UserError
 from .providers import normalize_provider, provider_label
 from .records import key_of, normalize_record, rec_key
 from .tasks import LOG, TASKS
 from .transport import STATE, ssl_context
 from .version import user_agent
+
+MAX_HTTP_RESPONSE = 10 * 1024 * 1024
+
+
+def _read_limited(stream, limit=MAX_HTTP_RESPONSE):
+    try:
+        data = stream.read(limit + 1)
+    except TypeError:
+        data = stream.read()
+    if len(data) > limit:
+        raise NetcupError(f"Antwort des ACME-Servers ist zu groß (maximal {limit // (1024 * 1024)} MB).")
+    return data
+
 
 def der_to_raw(der, size=32):
     """ECDSA-Signatur DER (SEQUENCE{r,s}) -> r||s fester Länge (JWS ES256)."""
@@ -85,9 +97,12 @@ class Acme:
                                      headers={"User-Agent": user_agent(), **(headers or {})})
         try:
             with urllib.request.urlopen(req, timeout=getattr(STATE, "timeout", DEFAULT_TIMEOUT), context=ctx) as r:
-                return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+                return r.status, {k.lower(): v for k, v in r.headers.items()}, _read_limited(r)
         except urllib.error.HTTPError as e:
-            return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
+            try:
+                return e.code, {k.lower(): v for k, v in e.headers.items()}, _read_limited(e)
+            finally:
+                e.close()
         except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
             reason = getattr(e, "reason", e)
             extra = (" Bei TLS-Inspektion hilft die Option „Zertifikatsfehler ignorieren“ oder NETCUP_CA_BUNDLE."
@@ -180,7 +195,7 @@ def doh(name, qtype):
                                          headers={"Accept": "application/dns-json", "User-Agent": user_agent()})
             ctx = ssl_context()
             with urllib.request.urlopen(req, timeout=15, context=ctx) as r:
-                j = json.loads(r.read())
+                j = json.loads(_read_limited(r, 1_000_000))
             return [a["data"].rstrip(".") for a in j.get("Answer", []) if a.get("type") == code]
         except (OSError, ValueError):
             continue
@@ -246,6 +261,7 @@ NAME_RE = re.compile(r"^(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*$")
 
 
 def cert_params(payload):
+    LOG.register_secrets(payload)
     domain = clean_domain(payload)
     names = []
     if payload.get("apex", True):
@@ -286,6 +302,7 @@ def run_issue(job, p):
     log = job["log"].append
 
     def say(msg):
+        msg = LOG.redact(msg)
         log(time.strftime("%H:%M:%S ") + msg)
         LOG.add("error" if msg.startswith("✗") else "warn" if msg.startswith("⚠") else "info", "acme", msg)
 
@@ -316,7 +333,7 @@ def run_issue(job, p):
                                       "CAA im Smart-Feature „CAA“ anpassen und übertragen, dann erneut versuchen.")
         # 2. Konto
         adir = acme_dir(directory)
-        adir.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(adir)
         keyfile = adir / "account.key"
         if not keyfile.exists():
             say("Erzeuge neuen ACME-Kontoschlüssel (P-256) …")
@@ -415,12 +432,12 @@ def run_issue(job, p):
             if not blocks:
                 raise NetcupError("Der ACME-Server hat kein Zertifikat geliefert.")
             rid = time.strftime("%Y%m%d-%H%M%S")
-            out = DATA_DIR / "certs" / domain / rid
-            out.mkdir(parents=True, exist_ok=True)
+            domain_certs = ensure_private_dir(DATA_DIR / "certs" / domain)
+            out = ensure_private_dir(domain_certs / rid)
             write_private(out / "privkey.pem", key.read_bytes())
-            (out / "cert.pem").write_text(blocks[0] + "\n")
-            (out / "chain.pem").write_text("\n".join(blocks[1:]) + ("\n" if len(blocks) > 1 else ""))
-            (out / "fullchain.pem").write_text("\n".join(blocks) + "\n")
+            write_private(out / "cert.pem", blocks[0] + "\n")
+            write_private(out / "chain.pem", "\n".join(blocks[1:]) + ("\n" if len(blocks) > 1 else ""))
+            write_private(out / "fullchain.pem", "\n".join(blocks) + "\n")
             dates = openssl(["x509", "-in", str(out / "cert.pem"), "-noout", "-startdate", "-enddate", "-serial"]).decode()
             kv = dict(l.split("=", 1) for l in dates.splitlines() if "=" in l)
 
@@ -429,8 +446,8 @@ def run_issue(job, p):
             meta = {"domain": domain, "id": rid, "names": names, "ca": directory, "key_type": s["key_type"],
                     "not_before": iso(kv["notBefore"]), "not_after": iso(kv["notAfter"]), "serial": kv.get("serial", ""),
                     "account": acme.kid}
-            (out / "meta.json").write_text(json.dumps(meta, indent=2))
-            (DATA_DIR / "certs" / domain / "latest.txt").write_text(rid)
+            write_private(out / "meta.json", json.dumps(meta, indent=2))
+            write_private(domain_certs / "latest.txt", rid)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         say(f"✓ Zertifikat ausgestellt, gültig bis {meta['not_after'][:10]}. Gespeichert in {out}")
@@ -439,8 +456,8 @@ def run_issue(job, p):
             from . import deploy
             dep = deploy.auto_deploy(domain, cert_id=rid)
         except Exception as e:  # auto_deploy fängt bereits ab; doppelte Absicherung
-            LOG.add("error", "deploy", f"Automatische Bereitstellung für {domain}: Interner Fehler: {e}")
-            dep = [{"ok": False, "target_name": "Automatische Bereitstellung", "message": f"Interner Fehler: {e}"}]
+            LOG.error("deploy", f"Automatische Bereitstellung für {domain}: unerwarteter Fehler ({type(e).__name__})")
+            dep = [{"ok": False, "target_name": "Automatische Bereitstellung", "message": "Interner Fehler – bitte Protokoll prüfen."}]
         job["deploy"] = dep
         for r in dep:
             if r.get("ok"):
@@ -450,12 +467,13 @@ def run_issue(job, p):
         job["result"] = meta
         job["state"] = "ok"
     except (UserError, NetcupError) as e:
-        say(f"✗ Fehler: {e}")
-        job["error"], job["state"] = str(e), "error"
+        message = LOG.redact(str(e))
+        say(f"✗ Fehler: {message}")
+        job["error"], job["state"] = message, "error"
     except Exception as e:  # unerwartet
-        traceback.print_exc()
-        say(f"✗ Interner Fehler: {e}")
-        job["error"], job["state"] = f"Interner Fehler: {e}", "error"
+        LOG.error("acme", f"{domain}: unerwarteter Fehler ({type(e).__name__})")
+        say("✗ Interner Fehler – bitte Protokoll prüfen.")
+        job["error"], job["state"] = "Interner Fehler – bitte Protokoll prüfen.", "error"
     finally:
         if be0 is not None:
             be0.close()
@@ -474,7 +492,8 @@ def run_issue(job, p):
                 n = with_backend(pl, rm)
                 say(f"Challenge-Einträge wieder entfernt ({n}).")
             except Exception as e:
-                say(f"⚠ Challenge-Einträge konnten nicht entfernt werden ({e}). Bitte _acme-challenge-TXT-Einträge manuell löschen.")
+                say(f"⚠ Challenge-Einträge konnten nicht entfernt werden ({type(e).__name__}). "
+                    "Bitte _acme-challenge-TXT-Einträge manuell löschen.")
         if job["state"] == "running":
             job["state"] = "error"
 
@@ -543,7 +562,7 @@ def latest_cert_id(domain):
 def api_cert_list(payload):
     out = []
     base = DATA_DIR / "certs"
-    now = datetime.datetime.utcnow()
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     latest = {}
     for meta in sorted(base.glob("*/*/meta.json")):
         try:
@@ -601,7 +620,7 @@ def cleanup_certs(domain, after_expiry_days):
         raise UserError("Ungültige Domain.")
     days = max(int(after_expiry_days), 0)
     base = DATA_DIR / "certs" / domain
-    now = datetime.datetime.utcnow()
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     deleted = []
     with _CERT_LOCK:
         latest = latest_cert_id(domain)
@@ -626,6 +645,10 @@ def api_cert_export(payload):
     name = f"{payload['domain']}_{payload['id']}"
     fmt = payload.get("format")
     if fmt == "zip":
+        try:
+            LOG.register_secret((d / "privkey.pem").read_text(encoding="utf-8"))
+        except OSError:
+            pass
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             for f in ("privkey.pem", "cert.pem", "chain.pem", "fullchain.pem", "meta.json"):
@@ -643,19 +666,22 @@ def api_cert_export(payload):
         f = d / (which + ".pem")
         if not f.exists():
             raise UserError("Datei nicht vorhanden.")
+        if which == "privkey":
+            LOG.register_secret(f.read_text(encoding="utf-8"))
         return {"filename": f"{name}_{which}.pem", "mime": "application/x-pem-file",
                 "b64": base64.b64encode(f.read_bytes()).decode()}
     if fmt == "pfx":
         pw = str(payload.get("password") or "")
         if not pw:
             raise UserError("Für den PFX-Export bitte ein Passwort angeben.")
+        LOG.register_secret(pw)
         tmp = Path(tempfile.mkdtemp(prefix="nct-"))
         try:
             args = ["pkcs12", "-export", "-inkey", str(d / "privkey.pem"), "-in", str(d / "cert.pem"),
-                    "-passout", "env:NCT_PFX", "-out", str(tmp / "o.pfx")]
+                    "-out", str(tmp / "o.pfx")]
             if (d / "chain.pem").read_text().strip():
                 args[2:2] = ["-certfile", str(d / "chain.pem")]
-            openssl(args, env={**os.environ, "NCT_PFX": pw})
+            openssl_with_pass(args, pw, pass_flag="-passout")
             return {"filename": name + ".pfx", "mime": "application/x-pkcs12",
                     "b64": base64.b64encode((tmp / "o.pfx").read_bytes()).decode()}
         finally:

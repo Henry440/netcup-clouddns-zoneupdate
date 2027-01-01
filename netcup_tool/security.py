@@ -360,8 +360,8 @@ def run_scheduled(task, recs):
         old = set(json.loads(f_state.read_text(encoding="utf-8")).get("ids", []))
     except (OSError, ValueError):
         old = None
-    from .config import write_private
-    state.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    from .config import ensure_private_dir, write_private
+    ensure_private_dir(state.STATE_DIR)
     write_private(f_state, json.dumps({"ids": sorted(ids), "ts": state._now()}))
     minsev = task["params"].get("min_sev", "low")
     rank = {"high": 0, "medium": 1, "low": 2}

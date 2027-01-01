@@ -1,4 +1,4 @@
-.DS_Strore
+.DS_Store
 .netcuptool
 todos.md
 # Byte-compiled / optimized / DLL files
@@ -154,6 +154,9 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
+*.env.tmp
 .envrc
 .venv
 env/
@@ -224,3 +227,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Lokale Sicherungen/Import-Reste (können Geheimnisse enthalten)
+*.nctbackup
+.nct-import-*/
+.netcuptool/
+data/

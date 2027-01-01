@@ -28,11 +28,35 @@
       dns_wait: s.dns_wait || '900', dns_interval: s.dns_interval || '2',
     };
   };
+  const secretKeys = () => {
+    const keys = new Set(['apikey', 'apipassword']);
+    Object.values(NT.providers || {}).forEach(m => ((m && m.fields) || []).forEach(f => { if (f.secret) keys.add(f.key); }));
+    return keys;
+  };
   const profileFromServer = p => {
-    const d = defaultProfile(), out = {};
-    PROFILE_KEYS.forEach(k => { out[k] = p[k] === undefined || p[k] === null ? d[k] : p[k]; });
+    const d = defaultProfile(), out = {}, sk = secretKeys();
+    const provider = p.provider || d.provider;
+    PROFILE_KEYS.forEach(k => {
+      if (sk.has(k)) out[k] = '';
+      else out[k] = p[k] === undefined || p[k] === null ? d[k] : p[k];
+    });
+    out.saved = {};
+    sk.forEach(k => {
+      if (p['has_' + k] !== undefined) out.saved[k] = !!p['has_' + k];
+      else if (p.saved && p.savedProvider === provider) out.saved[k] = !!p.saved[k];
+      else out.saved[k] = false;
+    });
+    out.savedProvider = provider;
+    if (p.has_key !== undefined) out.has_key = p.has_key;
     out.insecure = truthy(out.insecure) ? '1' : '0';
     return out;
+  };
+  const SECRET_INPUTS = ['apikey', 'apipassword'];
+  const setSecretPlaceholders = saved => {
+    SECRET_INPUTS.forEach(k => {
+      const inp = $(k);
+      if (inp) inp.placeholder = saved && saved[k] ? 'gespeichert – leer lassen zum Beibehalten' : '';
+    });
   };
   NT.profiles = {};   // Domain → vollständiges Profil (Provider, Zugang, allgemeine Einstellungen, ACME)
   NT.acmeSettings = () => ({acme_email: $('s_email').value, acme_ca: $('s_ca').value, acme_directory: $('s_dir').value,
@@ -70,6 +94,7 @@
     $('customer').value = prof.customer || '';
     $('apikey').value = prof.apikey || '';
     $('apipassword').value = prof.apipassword || '';
+    setSecretPlaceholders(prof.saved);
     Object.entries(PROFILE_INPUTS).forEach(([key, id]) => {
       if (id === 'insecure') $(id).checked = truthy(prof[key]);
       else $(id).value = prof[key] === undefined || prof[key] === null ? '' : prof[key];
@@ -80,7 +105,8 @@
   const missingCreds = p => {
     const m = metaOf(p.provider);
     const fs = (m && m.fields) || [{key: 'apikey', label: 'API-Key'}];
-    return fs.filter(f => !String(p[f.key] || '').trim()).map(f => f.label || f.key);
+    const saved = p.saved || {};
+    return fs.filter(f => !((f.secret && saved[f.key]) || String(p[f.key] || '').trim())).map(f => f.label || f.key);
   };
   function setMenuActive(i) {
     const opts = [...$('domainMenu').querySelectorAll('.domain-option')];
@@ -173,7 +199,17 @@
     if (!loaded) return;
     remember();
     try {
-      await NT.api('settings_save', savePayload(cur, fields()), false);
+      const res = await NT.api('settings_save', savePayload(cur, fields()), false);
+      if (cur && Array.isArray(res.domains)) {
+        const srv = res.domains.find(x => x.domain === cur);
+        if (srv) {
+          const fresh = profileFromServer(srv), merged = {...(NT.profiles[cur] || {})};
+          secretKeys().forEach(k => { if (k in merged) merged[k] = ''; });
+          merged.saved = fresh.saved; merged.savedProvider = fresh.savedProvider;
+          if (fresh.has_key !== undefined) merged.has_key = fresh.has_key;
+          NT.profiles[cur] = merged;
+        }
+      }
       $('saveInfo').textContent = '✓ gespeichert um ' + new Date().toLocaleTimeString();
       if (manual) NT.toast('Einstellungen gespeichert.', 'ok');
     } catch (e) {
@@ -265,7 +301,14 @@
     later();
   }));
   $('saveKey').addEventListener('change', later);
-  $('provider').addEventListener('change', () => { applyProvider(); remember(); NT.loaded = false; NT.base = []; NT.emit('apichanged'); later(); });
+  $('provider').addEventListener('change', () => {
+    const id = $('provider').value, prev = cur ? NT.profiles[cur] : null;
+    SECRET_INPUTS.forEach(k => { const inp = $(k); if (inp) inp.value = ''; });
+    const saved = {};
+    SECRET_INPUTS.forEach(k => { saved[k] = !!(prev && prev.savedProvider === id && prev.saved && prev.saved[k]); });
+    setSecretPlaceholders(saved);
+    applyProvider(); remember(); NT.loaded = false; NT.base = []; NT.emit('apichanged'); later();
+  });
   const domainInput = $('domain'), domainMenu = $('domainMenu'), domainToggle = $('domainToggle'), domainPicker = domainInput.closest('.domain-field');
   domainInput.addEventListener('click', () => { if (!menuOpen) openDomainMenu(true); });
   domainInput.addEventListener('input', () => { choosing = false; openDomainMenu(false); });
@@ -351,7 +394,7 @@
   $('inst_imp_pw').addEventListener('input', resetImport);
   $('instExport').addEventListener('click', NT.guard(async () => {
     const pw = $('inst_pw').value, pw2 = $('inst_pw2').value;
-    if (pw.length < 8) throw new Error('Das Backup-Passwort muss mindestens 8 Zeichen lang sein.');
+    if (pw.length < 12) throw new Error('Das Backup-Passwort muss mindestens 12 Zeichen lang sein.');
     if (pw !== pw2) throw new Error('Die beiden Passwörter stimmen nicht überein.');
     const btn = $('instExport'); btn.disabled = true; $('instExportInfo').textContent = 'Erstelle Backup …';
     try {

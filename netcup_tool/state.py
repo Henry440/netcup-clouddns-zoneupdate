@@ -1,9 +1,10 @@
 """Gemerkter Zustand je Domain (Schnappschuss, „zuerst gesehen“) und Ereignisprotokoll (.netcuptool/state)."""
 import datetime
 import json
+import os
 import threading
 
-from .config import DATA_DIR, write_private
+from .config import DATA_DIR, ensure_private_dir, write_private
 from .records import key_of, rec_key
 from .tasks import LOG
 
@@ -25,7 +26,7 @@ def _read(domain):
 
 
 def _write(domain, st):
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(STATE_DIR)
     write_private(STATE_DIR / f"{domain}.json", json.dumps(st, ensure_ascii=False))
 
 
@@ -100,24 +101,40 @@ def has_changes(report):
 
 
 def add_event(domain, level, kind, text, details=None):
-    ev = {"ts": _now(), "domain": domain, "level": level, "kind": kind, "text": text, "details": details or []}
+    text = LOG.redact(str(text))
+    details = [LOG.redact(str(d)) for d in (details or [])]
+    ev = {"ts": _now(), "domain": domain, "level": level, "kind": kind, "text": text, "details": details}
     try:
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        with LOCK, open(EVENTS, "a", encoding="utf-8") as f:
-            f.write(json.dumps(ev, ensure_ascii=False) + "\n")
-        lines = EVENTS.read_text(encoding="utf-8").splitlines()
-        if len(lines) > 600:
-            write_private(EVENTS, "\n".join(lines[-400:]) + "\n")
+        ensure_private_dir(STATE_DIR)
+        with LOCK:
+            fd = os.open(str(EVENTS), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                try:
+                    os.fchmod(fd, 0o600)
+                except OSError:
+                    pass
+                with os.fdopen(fd, "a", encoding="utf-8") as f:
+                    fd = -1
+                    f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+            finally:
+                if fd >= 0:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+            lines = EVENTS.read_text(encoding="utf-8").splitlines()
+            if len(lines) > 600:
+                write_private(EVENTS, "\n".join(lines[-400:]) + "\n")
     except OSError:
         pass
     LOG.add({"bad": "error", "warn": "warn"}.get(level, "info"), "ereignis", f"{domain}: {text}")
-    for d in details or []:
+    for d in details:
         LOG.add("info", "ereignis", f"   {d}")
     for fn in NOTIFIERS:
         try:
             fn(ev)
         except Exception as e:  # Benachrichtigung darf nie den Ablauf stören
-            LOG.warn("ereignis", f"Benachrichtigung fehlgeschlagen: {e}")
+            LOG.warn("ereignis", f"Benachrichtigung fehlgeschlagen ({type(e).__name__})")
     return ev
 
 

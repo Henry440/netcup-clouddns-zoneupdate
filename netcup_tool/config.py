@@ -2,12 +2,14 @@
 import json
 import os
 import re
+import tempfile
 import urllib.parse
 from pathlib import Path
 
 from .errors import UserError
 from .providers import (SUPPORTED, all_secret_fields, normalize_provider, normalize_server_url,
-                        provider_field_keys, provider_fields)
+                        provider_field_keys, provider_fields, secret_fields)
+from .tasks import LOG
 
 API = os.environ.get("NETCUP_API", "https://api.netcup.com/v1").rstrip("/")
 
@@ -30,7 +32,7 @@ CLASSES = {"IN", "CH", "HS"}
 TTL_RE = re.compile(r"(\d+[smhdwSMHDW]?)+")
 
 
-DOMAIN_RE = re.compile(r"^(?=.{4,253}$)[a-z0-9_-]+(\.[a-z0-9_-]+)*\.[a-z0-9-]{2,}$")
+DOMAIN_RE = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$")
 
 
 DEFAULT_TTL = 86400      # 24 Stunden
@@ -98,16 +100,24 @@ Diesen Ordner nicht weitergeben und nicht in ein Repository einchecken.
 """
 
 
-def ensure_dirs():
-    for d in (DATA_DIR, DATA_DIR / "acme", DATA_DIR / "certs"):
-        d.mkdir(parents=True, exist_ok=True)
+def ensure_private_dir(path):
+    """Verzeichnis anlegen (falls nötig) und auf Rechte 0700 setzen."""
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
-        os.chmod(DATA_DIR, 0o700)
+        os.chmod(path, 0o700)
     except OSError:
         pass
+    return path
+
+
+def ensure_dirs():
+    for d in (DATA_DIR, DATA_DIR / "acme", DATA_DIR / "certs", DATA_DIR / "state", DATA_DIR / "dkim",
+              DATA_DIR / "backups", DATA_DIR / "instance-backups", DATA_DIR / "import-backups"):
+        ensure_private_dir(d)
     readme = DATA_DIR / "README.txt"
     if not readme.exists():
-        readme.write_text(README_TEXT, encoding="utf-8")
+        write_private(readme, README_TEXT)
 
 
 def _env_unquote(v):
@@ -141,11 +151,37 @@ def read_env():
 def write_private(path, data):
     """Datei atomar mit Rechten 0600 schreiben (Schlüssel, .env)."""
     path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
-    os.replace(str(tmp), str(path))
+    raw = data if isinstance(data, bytes) else str(data).encode("utf-8")
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(fd, "wb") as f:
+            fd = None
+            f.write(raw)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def write_env(s):
@@ -175,8 +211,17 @@ def acme_settings(d):
     out["acme_ca"] = ca
     url = str(d.get("acme_directory") or "").strip()
     if ca == "custom":
-        if not re.match(r"^https://[^\s]+$|^http://(127\.0\.0\.1|localhost)(:\d+)?/[^\s]*$", url):
-            raise UserError("Die eigene ACME-Directory-URL muss mit https:// beginnen.")
+        try:
+            u = urllib.parse.urlsplit(url)
+            _ = u.port
+        except ValueError:
+            raise UserError("Die eigene ACME-Directory-URL ist ungültig.")
+        loopback = (u.hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
+        if (not url or len(url) > 2048 or any(c.isspace() for c in url) or not u.hostname
+                or u.username is not None or u.password is not None
+                or not (u.scheme == "https" or (u.scheme == "http" and loopback))):
+            raise UserError("Die eigene ACME-Directory-URL muss mit https:// beginnen, darf keine Zugangsdaten "
+                            "enthalten und höchstens 2048 Zeichen lang sein.")
     out["acme_directory"] = url if ca == "custom" else ""
     email = str(d.get("acme_email") or "").strip()
     if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
@@ -275,9 +320,36 @@ def read_domains():
     for p in data.get("domains", []) if isinstance(data, dict) else []:
         if isinstance(p, dict) and DOMAIN_RE.match(str(p.get("domain", ""))):
             try:
-                out[p["domain"]] = _normalize_stored_profile(p, env)
+                prof = _normalize_stored_profile(p, env)
+                out[p["domain"]] = prof
+                for key in all_secret_fields():
+                    if prof.get(key):
+                        LOG.register_secret(prof.get(key))
             except UserError:
                 continue
+    return out
+
+
+def merge_saved_secrets(payload):
+    """Leere Geheimnisfelder einer Anfrage mit gespeicherten Zugangsdaten derselben Domain/Anbieters füllen.
+    Gespeicherte Schlüssel werden nie an das Frontend zurückgegeben, müssen aber für Aktionen nutzbar bleiben."""
+    out = dict(payload or {})
+    dom = str(out.get("domain") or "").strip().lower().rstrip(".")
+    if not dom:
+        return out
+    prof = read_domains().get(dom)
+    if not prof:
+        return out
+    try:
+        wanted = normalize_provider(out.get("provider"), out.get("api"))
+        stored = normalize_provider(prof.get("provider"), prof.get("api"))
+    except UserError:
+        return out
+    if wanted != stored:
+        return out
+    for key in secret_fields(stored):
+        if not str(out.get(key) or "").strip() and prof.get(key):
+            out[key] = prof.get(key)
     return out
 
 
@@ -317,6 +389,10 @@ def write_domains(doms, save_key):
             for key in secrets:
                 p.pop(key, None)
         items.append(p)
+    for p in items:
+        for key in all_secret_fields():
+            if p.get(key):
+                LOG.register_secret(p.get(key))
     write_private(DOMAINS_FILE, json.dumps({"domains": items}, indent=2, ensure_ascii=False))
 
 

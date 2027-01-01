@@ -4,6 +4,13 @@ services:
     image: dns-tools:latest
     container_name: dns-tools
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       # Standard: nur vom Docker-Host aus erreichbar. Für das LAN: "8080:8080" (dann unbedingt Login setzen!)
       - "127.0.0.1:${PORT:-8080}:8080"

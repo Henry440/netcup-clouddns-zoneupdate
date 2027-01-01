@@ -6,7 +6,7 @@ import ssl
 from urllib.parse import urlparse
 
 from . import config, mailcheck, state
-from .config import DATA_DIR, write_private
+from .config import DATA_DIR, ensure_private_dir, write_private
 from .errors import UserError
 
 STATE_FILE = DATA_DIR / "state" / "api_tls.json"
@@ -90,7 +90,7 @@ def _remember(status):
         old = json.loads(STATE_FILE.read_text(encoding="utf-8")).get("status")
     except (OSError, ValueError):
         old = None
-    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(STATE_FILE.parent)
     write_private(STATE_FILE, json.dumps({"status": status, "ts": state._now()}))
     return old
 

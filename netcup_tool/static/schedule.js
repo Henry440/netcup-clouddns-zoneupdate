@@ -97,7 +97,7 @@
     $('sc_keepcount').value = p.keep_count ?? 30; $('sc_keepdays').value = p.keep_days ?? 90; $('sc_onlychange').checked = !!p.only_on_change;
     $('sc_renew').value = p.renew_days ?? 14; $('sc_cmail').checked = !!p.mail_check;
     $('sc_certexpire').value = p.after_expiry_days ?? 10;
-    $('sc_instpw').value = ''; $('sc_instpw').placeholder = t && p.password_saved ? 'gespeichert – leer lassen zum Beibehalten' : 'Mindestens 8 Zeichen';
+    $('sc_instpw').value = ''; $('sc_instpw').placeholder = t && p.password_saved ? 'gespeichert – leer lassen zum Beibehalten' : 'Mindestens 12 Zeichen';
     $('sc_instkeepcount').value = p.keep_count ?? 14; $('sc_instkeepdays').value = p.keep_days ?? 30;
     $('sc_warncert').value = p.warn_cert_days ?? 14; $('sc_bage').value = p.max_backup_age_days ?? 2; $('sc_hmail').checked = !!p.mail_check;
     rules = (p.rules || []).map(r => ({...r}));
