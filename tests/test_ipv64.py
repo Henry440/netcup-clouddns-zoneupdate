@@ -334,7 +334,7 @@ class Ipv64Tests(unittest.TestCase):
                 {"domain": "example.de", "api": "legacy", "customer": "123", "apikey": "K", "apipassword": "P"}]}))
             data = api.api_settings_get({})
             ids = [p["id"] for p in data["providers"]]
-            self.assertEqual(ids, ["netcup-cloud", "netcup-legacy", "ipv64"])
+            self.assertEqual(ids, ["netcup-cloud", "netcup-legacy", "ipv64", "technitium"])
             ipv = next(p for p in data["providers"] if p["id"] == "ipv64")
             self.assertFalse(ipv["ttl_matters"])
             self.assertFalse(ipv["atomic"])

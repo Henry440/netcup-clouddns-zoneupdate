@@ -8,11 +8,13 @@ from .ipv64_api import Ipv64Backend
 from .legacy_api import LegacyBackend
 from .providers import normalize_provider, provider_meta
 from .records import key_of
+from .technitium_api import TechnitiumBackend
 
 BACKENDS = {
     "netcup-cloud": CloudBackend,
     "netcup-legacy": LegacyBackend,
     "ipv64": Ipv64Backend,
+    "technitium": TechnitiumBackend,
 }
 
 
@@ -69,12 +71,14 @@ def _apply_delete(be, e):
         raise
 
 
-def _present_delete(d, actual):
-    """Ist ein zu löschender Eintrag noch in der frisch geladenen Zone enthalten?"""
+def _present_delete(d, actual, ttl_matters=False):
+    """Ist ein zu löschender Eintrag noch in der frisch geladenen Zone enthalten?
+    Bei Providern mit ttl_matters zählt der TTL mit, damit eine TTL-Änderung (löschen + neu anlegen
+    mit gleichem Wert) nicht fälschlich als noch offene Löschung gilt."""
     if d.get("id") is not None:
         return any(a.get("id") == d["id"] for a in actual)
-    k = key_of(d, False)
-    return any(key_of(a, False) == k for a in actual)
+    k = key_of(d, ttl_matters)
+    return any(key_of(a, ttl_matters) == k for a in actual)
 
 
 def _apply_non_atomic(be, creates, deletes):
@@ -121,7 +125,7 @@ def _apply_non_atomic(be, creates, deletes):
         return missing
 
     def _pending_deletes(actual_records):
-        return [i for i, d in enumerate(deletes) if _present_delete(d, actual_records)]
+        return [i for i, d in enumerate(deletes) if _present_delete(d, actual_records, tm)]
 
     retry_creates = [i for i in _missing_creates(actual) if not create_ok.get(i)]
     # Nur fehlgeschlagene Schritte nachziehen; ein bereits erfolgreicher Schritt wird nicht blind wiederholt.
@@ -148,7 +152,7 @@ def _apply_non_atomic(be, creates, deletes):
 
     delete_errors = []
     for i, d in enumerate(deletes):
-        if _present_delete(d, actual):
+        if _present_delete(d, actual, tm):
             reason = delete_msgs.get(i) or "Eintrag ist nach dem Abgleich noch vorhanden"
             delete_errors.append(f"Löschen fehlgeschlagen ({d['name']} {d['type']} {d['rdata']}): {reason}")
 
@@ -156,7 +160,7 @@ def _apply_non_atomic(be, creates, deletes):
     be.last_loaded = actual
 
     ok_creates = len(creates) - len(missing)
-    deleted_ok = len(deletes) - len([i for i, d in enumerate(deletes) if _present_delete(d, actual)])
+    deleted_ok = len(deletes) - len([i for i, d in enumerate(deletes) if _present_delete(d, actual, tm)])
     all_ok = not missing and not delete_errors
     if all_ok:
         if creates and deletes:

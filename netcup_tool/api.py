@@ -11,7 +11,7 @@ from .config import (APP, ACME_CAS, DATA_DIR, DEFAULT_TTL, DOMAIN_SETTING_KEYS, 
 from .crypto import gen_key, have_openssl, openssl
 from .errors import UserError
 from .providers import (normalize_provider, provider_field_keys, provider_label, provider_list, provider_meta,
-                        secret_fields, supported_types)
+                        required_fields, secret_fields, supported_types)
 from .records import (check_record, diff_sets, is_system, key_of, merge_zone, normalize_record, plan_changes)
 from .tasks import LOG, TASKS
 from .version import APP_NAME, VERSION
@@ -26,7 +26,7 @@ def domain_list(save_key):
         provider = normalize_provider(p.get("provider"), p.get("api"))
         secret = set(secret_fields(provider))
         item = {"domain": p["domain"], "provider": provider,
-                "has_key": any(bool(p.get(k)) for k in secret)}
+                "has_key": all(bool(p.get(k)) for k in required_fields(provider))}
         for key in provider_field_keys(provider):
             item[key] = p.get(key, "") if (save_key or key not in secret) else ""
         for key in DOMAIN_SETTING_KEYS:

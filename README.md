@@ -15,6 +15,7 @@ DNS-Anbieter (pro Domain wählbar):
 - **netcup CloudDNS** (atomare Changesets, TTL pro Eintrag)
 - **netcup Legacy** (CCP-API; TTL gilt nur für die Zone)
 - **IPv64.net** (API v2 mit API-Key; TTL fest 60 s; Record-Typen A, AAAA, CNAME, MX, TXT, NS, SRV, TLSA, CAA; NS/SOA bleiben schreibgeschützt; Änderungen werden einzeln übertragen, danach automatisch mit der Zone abgeglichen und offene Differenzen einmal nachgezogen)
+- **Technitium DNS-Server** (lokale Instanz per Server-URL `http://…`/`https://…` und API-Token; genau eine Zone je Domain-Eintrag – es werden keine weiteren Zonen des Servers importiert oder verändert; TTL pro Eintrag; Record-Typen A, AAAA, CNAME, MX, TXT, NS, SRV, TLSA, DS, SSHFP, CAA; SOA/NS, deaktivierte und DNSSEC-Systemeinträge bleiben schreibgeschützt; Änderungen werden einzeln übertragen, danach mit der Zone abgeglichen und fehlgeschlagene Schritte einmal nachgezogen)
 
 Bestehende `domains.json`-Profile mit `api: cloud|legacy` werden beim Laden automatisch auf das neue Provider-Schema abgebildet.
 Jede Domain hat eigene allgemeine Einstellungen (Timeout, Standard-TTL, TLS-Prüfung) und eigene ACME-Daten (E-Mail, CA, Schlüsselart, DNS-Wartezeit) in `domains.json`; ältere Profile ohne diese Felder übernehmen die globalen Werte aus `.env` als Fallback.

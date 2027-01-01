@@ -1,4 +1,6 @@
 """Provider-Registry: Metadaten und Fähigkeiten der DNS-Anbieter."""
+import urllib.parse
+
 from .errors import UserError
 
 SUPPORTED = frozenset({"A", "AAAA", "CAA", "CNAME", "DS", "MX", "NS", "OPENPGPKEY", "SRV",
@@ -49,11 +51,46 @@ PROVIDERS = {
         "badge": "ok",
         "supported": frozenset({"A", "AAAA", "CAA", "CNAME", "MX", "NS", "SRV", "TLSA", "TXT"}),
     },
+    "technitium": {
+        "label": "Technitium DNS-Server",
+        "short": "Technitium",
+        "hint": "Lokaler Technitium DNS Server: Server-URL (z. B. http://192.168.1.10:5380) und API-Token "
+                "(Technitium → Administration → API-Token). Je Zone ein eigener Domain-Eintrag – es wird nur "
+                "die jeweilige Zone geladen und geändert, nicht die Zonenliste des Servers. Die TTL gilt pro Eintrag.",
+        "fields": [
+            {"key": "url", "label": "Server-URL (z. B. http://192.168.1.10:5380)", "type": "url", "required": True},
+            {"key": "apikey", "label": "API-Token", "type": "password", "secret": True},
+        ],
+        "secret_fields": ("apikey",),
+        "ttl_matters": True,
+        "atomic": False,
+        "badge": "ok",
+        "supported": frozenset({"A", "AAAA", "CAA", "CNAME", "DS", "MX", "NS", "SRV", "SSHFP", "TLSA", "TXT"}),
+    },
 }
 
 PROVIDER_ORDER = tuple(PROVIDERS)
 PROVIDER_ALIASES = {"cloud": "netcup-cloud", "legacy": "netcup-legacy"}
-ALL_FIELDS = ("apikey", "customer", "apipassword")
+ALL_FIELDS = ("apikey", "customer", "apipassword", "url")
+
+
+def normalize_server_url(value):
+    """Server-URL eines DNS-Anbieters prüfen und normalisieren (ohne abschließenden Slash)."""
+    raw = str(value or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    if any(c.isspace() for c in raw):
+        raise UserError("Die Server-URL darf keine Leerzeichen enthalten.")
+    try:
+        u = urllib.parse.urlsplit(raw)
+        _ = u.port
+    except ValueError:
+        raise UserError("Die Server-URL ist ungültig (Beispiel: http://192.168.1.10:5380).")
+    if (u.scheme not in ("http", "https") or not u.hostname or u.username is not None
+            or u.password is not None or u.query or u.fragment):
+        raise UserError("Die Server-URL muss mit http:// oder https:// beginnen und darf keine Zugangsdaten, "
+                        "Abfrage oder Sprungmarke enthalten (Beispiel: http://192.168.1.10:5380).")
+    return raw
 
 
 def normalize_provider(provider=None, api=None):
@@ -85,6 +122,16 @@ def provider_field_keys(provider):
 
 def secret_fields(provider):
     return tuple(provider_meta(provider)["secret_fields"])
+
+
+def required_fields(provider):
+    """Felder, die für den Zugang nötig sind (Geheimnisse und als erforderlich markierte Felder)."""
+    meta = provider_meta(provider)
+    out = list(meta["secret_fields"])
+    for f in meta["fields"]:
+        if f.get("required") and f["key"] not in out:
+            out.append(f["key"])
+    return tuple(out)
 
 
 def all_secret_fields():

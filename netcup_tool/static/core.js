@@ -26,7 +26,7 @@ const NT = {
 
   conn() {
     return {provider: $('provider').value, domain: $('domain').value.trim(), apikey: $('apikey').value, customer: $('customer').value,
-            apipassword: $('apipassword').value, insecure: $('insecure').checked, timeout: $('timeout').value};
+            apipassword: $('apipassword').value, url: $('url').value, insecure: $('insecure').checked, timeout: $('timeout').value};
   },
   providerInfo() { return (NT.providers || {})[($('provider') || {}).value] || null; },
   providerLabel() { const i = NT.providerInfo(); return i ? i.label : 'Anbieter'; },

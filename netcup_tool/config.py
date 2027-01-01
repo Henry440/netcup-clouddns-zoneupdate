@@ -6,8 +6,8 @@ import urllib.parse
 from pathlib import Path
 
 from .errors import UserError
-from .providers import (SUPPORTED, all_secret_fields, normalize_provider, provider_field_keys,
-                        provider_fields)
+from .providers import (SUPPORTED, all_secret_fields, normalize_provider, normalize_server_url,
+                        provider_field_keys, provider_fields)
 
 API = os.environ.get("NETCUP_API", "https://api.netcup.com/v1").rstrip("/")
 
@@ -240,6 +240,8 @@ def validate_profile(d, save_key, fallback=None):
             val = val.strip()
             if val and not val.isdigit():
                 raise UserError("Die Kundennummer darf nur aus Ziffern bestehen.")
+        if key == "url":
+            val = normalize_server_url(val)
         if save_key or not f.get("secret", False):
             fields[key] = val
     p = {"domain": dom, "provider": provider}

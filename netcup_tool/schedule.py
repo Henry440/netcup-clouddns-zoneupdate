@@ -16,7 +16,7 @@ from .common import clean_domain
 from .config import DATA_DIR, DOMAIN_RE, KEY_TYPES, acme_settings, read_domains, read_env, write_private
 from .crypto import have_openssl
 from .errors import NetcupError, UserError
-from .providers import ALL_FIELDS, normalize_provider, provider_label, secret_fields
+from .providers import ALL_FIELDS, normalize_provider, provider_label, required_fields
 from .records import normalize_record
 from .tasks import LOG, TASKS
 from .transport import STATE
@@ -232,13 +232,14 @@ def conn(domain):
     if not prof:
         raise UserError(f"{domain} ist nicht in der Domainliste.")
     provider = normalize_provider(prof.get("provider"), prof.get("api"))
-    missing = [k for k in secret_fields(provider) if not prof.get(k)]
+    missing = [k for k in required_fields(provider) if not prof.get(k)]
     if missing:
         raise UserError(f"Für {domain} sind keine vollständigen Zugangsdaten gespeichert – in den Einstellungen „Keys speichern“ aktivieren "
                         "und die Zugangsdaten eintragen, damit geplante Aufgaben ohne Browser laufen können.")
     env = read_env()
     for k in ALL_FIELDS:
-        LOG.register_secret(prof.get(k))
+        if k != "url":   # Server-URL ist kein Geheimnis und soll in Meldungen lesbar bleiben
+            LOG.register_secret(prof.get(k))
     out = {"provider": provider, "domain": domain,
            "insecure": str(prof.get("insecure", env["insecure"])).lower() in ("1", "true"),
            "timeout": prof.get("timeout", env["timeout"])}
@@ -672,11 +673,11 @@ def view():
             params.pop("password", None)
             params["password_saved"] = bool(((t.get("params") or {}).get("password")))
         dp = prof.get(t["domain"], {})
-        has_key = bool(dp) and all(bool(dp.get(k)) for k in secret_fields(normalize_provider(dp.get("provider"), dp.get("api"))))
+        has_key = bool(dp) and all(bool(dp.get(k)) for k in required_fields(normalize_provider(dp.get("provider"), dp.get("api"))))
         tasks.append({**t, "params": params, "kind_label": KINDS[t["kind"]], "when": describe_schedule(t["schedule"]),
                       "running": t["id"] in RUNNING, "has_key": has_key})
     return {"tasks": tasks, "kinds": KINDS, "events": state.read_events(40), "now": time.time(), "runs": read_runs(15),
-            "domains": [{"domain": d, "has_key": all(bool(p.get(k)) for k in secret_fields(normalize_provider(p.get("provider"), p.get("api")))),
+            "domains": [{"domain": d, "has_key": all(bool(p.get(k)) for k in required_fields(normalize_provider(p.get("provider"), p.get("api")))),
                          "provider": normalize_provider(p.get("provider"), p.get("api"))} for d, p in sorted(prof.items())],
             "key_saved": read_env()["save_key"] == "1"}
 

@@ -15,13 +15,13 @@
     acme_email: 's_email', acme_ca: 's_ca', acme_directory: 's_dir', key_type: 's_keytype',
     acme_ttl: 's_acmettl', dns_check: 's_dnscheck', dns_wait: 's_dnswait', dns_interval: 's_dnsint',
   };
-  const CRED_KEYS = ['provider', 'customer', 'apikey', 'apipassword'];
+  const CRED_KEYS = ['provider', 'url', 'customer', 'apikey', 'apipassword'];
   const PROFILE_KEYS = [...CRED_KEYS, ...Object.keys(PROFILE_INPUTS)];
   const truthy = v => v === true || v === 1 || v === '1' || v === 'true';
   const defaultProfile = () => {
     const s = NT.defaultSettings || {};
     return {
-      provider: 'netcup-cloud', customer: '', apikey: '', apipassword: '',
+      provider: 'netcup-cloud', url: '', customer: '', apikey: '', apipassword: '',
       timeout: s.timeout || '120', default_ttl: s.default_ttl || '86400', insecure: truthy(s.insecure) ? '1' : '0',
       acme_email: s.acme_email || '', acme_ca: s.acme_ca || 'letsencrypt', acme_directory: s.acme_directory || '',
       key_type: s.key_type || 'ec256', acme_ttl: s.acme_ttl || '300', dns_check: s.dns_check || 'auto',
@@ -38,7 +38,7 @@
   NT.acmeSettings = () => ({acme_email: $('s_email').value, acme_ca: $('s_ca').value, acme_directory: $('s_dir').value,
     key_type: $('s_keytype').value, acme_ttl: $('s_acmettl').value, dns_check: $('s_dnscheck').value, dns_wait: $('s_dnswait').value, dns_interval: $('s_dnsint').value});
   const fields = () => {
-    const f = {provider: $('provider').value, customer: $('customer').value, apikey: $('apikey').value, apipassword: $('apipassword').value};
+    const f = {provider: $('provider').value, url: $('url').value, customer: $('customer').value, apikey: $('apikey').value, apipassword: $('apipassword').value};
     Object.entries(PROFILE_INPUTS).forEach(([key, id]) => {
       f[key] = id === 'insecure' ? ($(id).checked ? '1' : '0') : $(id).value;
     });
@@ -66,6 +66,7 @@
   function applyProfile(p) {
     const prof = profileFromServer(p || {});
     $('provider').value = prof.provider || 'netcup-cloud';
+    $('url').value = prof.url || '';
     $('customer').value = prof.customer || '';
     $('apikey').value = prof.apikey || '';
     $('apipassword').value = prof.apipassword || '';
@@ -258,7 +259,7 @@
     NT.emit('domain'); NT.emit('settings-loaded');
     loadAcmeInfo();
   }));
-  ['timeout', 'defttl', 'insecure', 'customer', 'apikey', 'apipassword', 's_email', 's_ca', 's_dir', 's_keytype', 's_acmettl',
+  ['timeout', 'defttl', 'insecure', 'url', 'customer', 'apikey', 'apipassword', 's_email', 's_ca', 's_dir', 's_keytype', 's_acmettl',
    's_dnscheck', 's_dnswait', 's_dnsint'].forEach(id => $(id).addEventListener('change', () => {
     if (id === 's_ca') $('s_dirBox').classList.toggle('hidden', $('s_ca').value !== 'custom');
     later();
