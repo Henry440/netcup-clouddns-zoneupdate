@@ -53,7 +53,7 @@
     <button type="button" data-tab="wiki"><span class="nav-num">13</span><span class="nav-label">Wiki</span></button>
     <button type="button" data-tab="backup"><span class="nav-num">14</span><span class="nav-label">Backup</span></button>
   </nav>
-  <div class="sidebar-foot">Lokale Verwaltung · <span id="appVersion"></span></div>
+  <div class="sidebar-foot">Lokale Verwaltung · <span id="appVersion"></span><span id="authWho" class="hidden"></span><button type="button" id="btnLogout" class="sec small hidden">Abmelden</button></div>
 </aside>
 <div id="navBackdrop" class="nav-backdrop hidden"></div>
 <div class="workspace">
@@ -144,6 +144,41 @@
       <span class="small">(Klartext in <code>.netcuptool/domains.json</code>, Dateirechte nur für den Benutzer – nur auf vertrauenswürdigen Rechnern; sonst gelten Keys nur bis zum Beenden des Tools)</span></span></label>
     <p class="small">Änderungen werden automatisch gespeichert: Domain-Einstellungen in <code>.netcuptool/domains.json</code>,
       allgemeine Standardwerte (Vorlage für neue Domains) und dieser Schalter in <code id="envPath">.netcuptool/.env</code>.</p>
+  </div>
+
+  <div class="panel" id="authPanel">
+    <h3 style="margin-top:0">Benutzerlogin <span data-wiki="login"></span></h3>
+    <div id="authInfo" class="small"></div>
+    <div id="authDisabled" class="hidden">
+      <p class="small">Das Benutzerlogin ist standardmäßig ausgeschaltet. Beim Aktivieren wird ein Benutzerkonto angelegt;
+        danach sind Oberfläche und API nur nach Anmeldung erreichbar. Passwörter werden sicher gehasht gespeichert
+        (scrypt bzw. PBKDF2 mit Salt). Sitzungen laufen nach 60 Minuten Inaktivität bzw. spätestens nach 12 Stunden ab.</p>
+      <div class="grid two">
+        <div><label for="authSetupUser">Benutzername</label><input id="authSetupUser" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="z. B. admin"></div>
+        <div><label for="authSetupPass">Passwort (mindestens 12 Zeichen)</label><input id="authSetupPass" type="password" minlength="12" autocomplete="new-password"></div>
+        <div><label for="authSetupPass2">Passwort wiederholen</label><input id="authSetupPass2" type="password" minlength="12" autocomplete="new-password"></div>
+      </div>
+      <div class="row"><button id="authSetupBtn" class="blue">Benutzerlogin aktivieren</button></div>
+      <div class="hint small">Benutzername: 1–64 Zeichen, erlaubt sind a–z, 0–9, Punkt, Bindestrich und Unterstrich. Bei einem bereits vorhandenen Namen wird dessen Passwort neu gesetzt.</div>
+    </div>
+    <div id="authEnabled" class="hidden">
+      <div id="authUsers" class="auth-users small"></div>
+      <h4>Benutzer anlegen</h4>
+      <div class="grid two">
+        <div><label for="authNewUser">Benutzername</label><input id="authNewUser" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+        <div><label for="authNewPass">Passwort (mindestens 12 Zeichen)</label><input id="authNewPass" type="password" minlength="12" autocomplete="new-password"></div>
+        <div><label for="authNewPass2">Passwort wiederholen</label><input id="authNewPass2" type="password" minlength="12" autocomplete="new-password"></div>
+      </div>
+      <div class="row"><button id="authAddBtn" class="sec">Benutzer anlegen</button></div>
+      <h4>Eigenes Passwort ändern</h4>
+      <div class="grid two">
+        <div><label for="authCurPass">Aktuelles Passwort</label><input id="authCurPass" type="password" autocomplete="current-password"></div>
+        <div><label for="authNewPw">Neues Passwort (mindestens 12 Zeichen)</label><input id="authNewPw" type="password" minlength="12" autocomplete="new-password"></div>
+        <div><label for="authNewPw2">Neues Passwort wiederholen</label><input id="authNewPw2" type="password" minlength="12" autocomplete="new-password"></div>
+      </div>
+      <div class="row"><button id="authPwBtn" class="sec">Passwort ändern</button><button id="authDisableBtn" class="sec danger">Benutzerlogin deaktivieren</button></div>
+      <div class="hint small">Bei unverschlüsselten HTTP-Verbindungen werden Passwörter im Klartext übertragen – das Benutzerlogin daher nur über HTTPS bzw. im vertrauenswürdigen lokalen Netz nutzen. Benutzerkonten (nur Passwort-Hashes) liegen in <code>users.json</code> (0600), aktive Sitzungen unter <code>sessions/</code> (nicht im Backup).</div>
+    </div>
   </div>
 </section>
 
@@ -552,7 +587,7 @@
   <div class="panel" id="instBackupPanel">
     <h3 style="margin-top:0">Instanz-Backup &amp; Umzug <span data-wiki="instbackup"></span></h3>
     <p class="small">Überträgt die komplette Instanz verschlüsselt als <code>.nctbackup</code> (AES-256 + HMAC, Passwort per PBKDF2 abgeleitet).
-      Enthalten sind Einstellungen, Domains inklusive Zugangsdaten, Bereitstellungsziele inklusive Zugangsdaten/Schlüsseln, ACME-Konten und Zertifikate inklusive privater Schlüssel und Notizen.
+      Enthalten sind Einstellungen, Domains inklusive Zugangsdaten, Bereitstellungsziele inklusive Zugangsdaten/Schlüsseln, ACME-Konten, Zertifikate inklusive privater Schlüssel und Notizen sowie Benutzerkonten (nur Passwort-Hashes; aktive Sitzungen werden nie exportiert).
       Das Passwort wird nirgends gespeichert und ist nicht wiederherstellbar.</p>
     <h4>Export</h4>
     <div class="grid two">
@@ -593,6 +628,7 @@
 <script src="/static/schedule.js"></script>
 <script src="/static/logs.js"></script>
 <script src="/static/wiki.js"></script>
+<script src="/static/auth.js"></script>
 <script src="/static/boot.js"></script>
 </body>
 </html>

@@ -72,7 +72,7 @@ SETTINGS_DEFAULTS = {
     "insecure": "0",
     "acme_email": "", "acme_ca": "letsencrypt", "acme_directory": "", "key_type": "ec256",
     "acme_ttl": "300", "dns_check": "auto", "dns_wait": "900", "dns_interval": "2",
-    "save_key": "0",
+    "save_key": "0", "login_enabled": "0",
 }
 LEGACY_ENV_KEYS = ("api", "customer", "apikey", "apipassword")   # früher in der .env, jetzt je Domain in domains.json
 DOMAIN_SETTING_KEYS = ("timeout", "default_ttl", "insecure", "acme_email", "acme_ca", "acme_directory",
@@ -93,6 +93,8 @@ certs/<domain>/<Zeitstempel>/  privkey.pem (geheim!), cert.pem, chain.pem, fullc
 certs/<domain>/latest.txt    Zeitstempel der neuesten Ausstellung
 targets.json                 Bereitstellungsziele und Domain-Zuordnungen (enthält SSH-/Stalwart-Zugangsdaten, Dateirechte 0600)
 deploy_known_hosts           bekannte SSH-Hostschlüssel (Trust on First Use)
+users.json                   Benutzerkonten für das optionale Benutzerlogin (Passwort-Hashes, Rechte 0600)
+sessions/                    aktive Anmeldesitzungen (nur Laufzeit, nicht im Backup)
 instance-backups/*.nctbackup  verschlüsselte automatische Instanz-Backups (Aufgabe „Instanz-Backup erstellen“)
 import-backups/vor-import-*  unverschlüsselte Sicherungskopie vor einem Instanz-Import (danach löschen, wenn nicht mehr benötigt)
 
@@ -252,6 +254,7 @@ def validate_settings(d):
     out["default_ttl"] = str(_int(d.get("default_ttl") or DEFAULT_TTL, 1, 2147483647, "Die Standard-TTL"))
     out["insecure"] = "1" if d.get("insecure") in (True, "1", 1, "true") else "0"
     out["save_key"] = "1" if d.get("save_key") in (True, "1", 1, "true") else "0"
+    out["login_enabled"] = "1" if d.get("login_enabled") in (True, "1", 1, "true") else "0"
     return out
 
 

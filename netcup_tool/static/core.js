@@ -6,7 +6,7 @@ const NT = {
   rows: [],          // Soll-Zustand (bearbeitbar)
   base: [],          // beim Laden gesicherter Ist-Zustand des Anbieters
   providers: {},     // Anbieter-Metadaten aus den Einstellungen
-  loaded: false, deletes: [], counts: null, working: false,
+  loaded: false, deletes: [], counts: null, working: false, csrf: '', auth: null,
   listeners: {}, seq: 0, uid: 1, timer: null,
 
   on(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); },
@@ -32,10 +32,18 @@ const NT = {
   providerLabel() { const i = NT.providerInfo(); return i ? i.label : 'Anbieter'; },
   async api(path, extra, withConn = true) {
     let res;
+    const headers = {'Content-Type': 'application/json'};
+    if (NT.csrf) headers['X-CSRF-Token'] = NT.csrf;
     try {
-      res = await fetch('/api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      res = await fetch('/api/' + path, {method: 'POST', credentials: 'same-origin', headers,
                                           body: JSON.stringify({...(withConn ? NT.conn() : {}), ...(extra || {})})});
     } catch (e) { throw new Error('Das Tool (lokaler Server) ist nicht erreichbar – läuft es noch?'); }
+    if (res.status === 401 && !res.headers.get('WWW-Authenticate')) {
+      let msg = 'Anmeldung erforderlich – bitte neu anmelden.';
+      try { const e = await res.json(); if (e && e.error) msg = e.error; } catch (_) { /* egal */ }
+      if (!NT._redirecting) { NT._redirecting = true; location.replace('/login'); }
+      throw new Error(msg);
+    }
     let d;
     try { d = await res.json(); } catch (e) { throw new Error('Ungültige Antwort vom lokalen Server (HTTP ' + res.status + ').'); }
     if (!d.ok) throw new Error(d.error || 'Unbekannter Fehler');

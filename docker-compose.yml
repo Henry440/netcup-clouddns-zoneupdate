@@ -15,12 +15,15 @@ services:
       # Standard: nur vom Docker-Host aus erreichbar. Für das LAN: "8080:8080" (dann unbedingt Login setzen!)
       - "127.0.0.1:${PORT:-8080}:8080"
     volumes:
-      - ./data:/data            # persistent: .env, domains.json, Zertifikate, Backups, Aufgaben, Zustand
+      - ./data:/data            # persistent: .env, domains.json, users.json, Zertifikate, Backups, Aufgaben, Zustand
     environment:
       TZ: ${TZ:-Europe/Berlin}  # Cron-Zeitpläne laufen in dieser Zeitzone
       # Login (empfohlen, sobald der Port nicht nur lokal erreichbar ist):
+      # Optionales UI-Benutzerlogin alternativ in den Einstellungen aktivieren (Standard: aus).
       NETCUPTOOL_USER: ${NETCUPTOOL_USER:-admin}
       NETCUPTOOL_PASSWORD: ${NETCUPTOOL_PASSWORD:-}
+      # Bei HTTPS hinter Reverse-Proxy: Secure-Cookies auch ohne X-Forwarded-Proto erzwingen (optional)
+      # NETCUPTOOL_SECURE_COOKIES: "1"
       # Hostnamen, unter denen das Tool aufgerufen wird (LAN-IP, Domain hinter Reverse-Proxy), kommagetrennt:
       NETCUPTOOL_ALLOWED_HOSTS: ${NETCUPTOOL_ALLOWED_HOSTS:-}
       # Optional: eigene CA (TLS-Inspektion) – Datei unten als Volume einbinden

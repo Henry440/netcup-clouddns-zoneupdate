@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Anmeldung – DNS-Tools</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-page">
+<a class="skip-link" href="#loginForm">Zum Inhalt springen</a>
+<main class="login-card" id="content">
+  <div class="brand login-brand">
+    <span class="brand-mark" aria-hidden="true">d</span>
+    <div>
+      <h1>DNS-Tools</h1>
+      <span class="brand-sub">Zonen &amp; Zertifikate</span>
+    </div>
+  </div>
+  <h2>Anmeldung</h2>
+  <p class="small">Bitte mit dem in den Einstellungen angelegten Benutzerkonto anmelden.</p>
+  <div id="loginInsecure" class="hint warn hidden"><b>Unverschlüsselte Verbindung (HTTP).</b> Benutzername und Passwort werden im Klartext übertragen – für Zugriffe von außen bitte HTTPS bzw. einen Reverse-Proxy mit TLS verwenden.</div>
+  <form id="loginForm" novalidate>
+    <label for="loginUser">Benutzername</label>
+    <input id="loginUser" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    <label for="loginPass">Passwort</label>
+    <input id="loginPass" name="password" type="password" autocomplete="current-password" required>
+    <div id="loginError" class="hint err hidden" role="alert"></div>
+    <div class="row"><button type="submit" id="loginBtn" class="blue">Anmelden</button></div>
+  </form>
+  <p class="small">Sitzungen laufen nach 60 Minuten Inaktivität bzw. spätestens nach 12 Stunden ab. Das Benutzerlogin ist optional und wird in den Einstellungen aktiviert.</p>
+</main>
+<script src="/static/login.js"></script>
+</body>
+</html>

@@ -426,6 +426,7 @@
       if (sec.zone_backups) parts.push('Zonen-Backups');
       if (sec.dkim) parts.push('DKIM-Schlüssel');
       if (sec.deploy) parts.push('Bereitstellungsziele');
+      if (sec.auth) parts.push('Benutzerkonten (Passwort-Hashes)');
       const when = s.created_at ? new Date(s.created_at).toLocaleString('de-DE') : 'unbekannt';
       inspected = {b64: b64, password: pw, name: f.name};
       $('instPreview').replaceChildren(

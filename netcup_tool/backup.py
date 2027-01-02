@@ -44,7 +44,7 @@ MAX_FILES = 10_000
 INSTANCE_BACKUP_DIR = DATA_DIR / "instance-backups"
 IMPORT_SAFETY_DIR = DATA_DIR / "import-backups"
 PRESERVE_ON_IMPORT = {"instance-backups", IMPORT_SAFETY_DIR.name}
-ALLOWED_EXACT = {"manifest.json", ".env", "domains.json", "tasks.json", "targets.json", "deploy_known_hosts"}
+ALLOWED_EXACT = {"manifest.json", ".env", "domains.json", "tasks.json", "targets.json", "deploy_known_hosts", "users.json"}
 ALLOWED_PREFIXES = ("acme/", "certs/", "state/", "backups/", "dkim/")
 _HEADER_LEN = struct.Struct(">I")
 
@@ -220,7 +220,7 @@ def _collect_files(include_extra):
             for fn in sorted(filenames):
                 add_file(Path(dirpath) / fn)
 
-    for name in (".env", "domains.json", "targets.json", "deploy_known_hosts"):
+    for name in (".env", "domains.json", "targets.json", "deploy_known_hosts", "users.json"):
         add_file(DATA_DIR / name)
     add_tree(DATA_DIR / "acme")
     add_tree(DATA_DIR / "certs")
@@ -308,6 +308,7 @@ def _summary(manifest, size):
             "zone_backups": any(p.startswith("backups/") for p in paths),
             "dkim": any(p.startswith("dkim/") for p in paths),
             "deploy": "targets.json" in paths,
+            "auth": "users.json" in paths,
         },
     }
 
@@ -340,7 +341,7 @@ def _safety_copy(work_name):
     while dest.exists():
         dest = IMPORT_SAFETY_DIR / f"vor-import-{ts}-{n}"
         n += 1
-    skip = {IMPORT_SAFETY_DIR.name, work_name}
+    skip = {IMPORT_SAFETY_DIR.name, work_name, "sessions"}
 
     def ignore(directory, names):
         return [name for name in names if name in skip] if Path(directory) == DATA_DIR else []
